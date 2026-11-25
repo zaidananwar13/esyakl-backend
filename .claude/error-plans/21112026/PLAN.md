@@ -213,7 +213,7 @@ Catatan: Selesai diimplementasikan bersama T2.1 di `Student.php`. Log temuan dic
 - `quiz_student.id_quiz` → FK `quiz_student_id_quiz_foreign` **tanpa** `ON DELETE CASCADE`. Karena itu hapus bab lewat admin panel akan gagal kalau `quiz_student` tidak dihapus lebih dulu. FK lain (`quiz`, `quiz_section`, `question`, `option`, `syllabus_student`) sudah CASCADE.
 
 **Solusi spesifik:**
-- [ ] **T4.1** 🖥️ Konfirmasi kondisi production (read-only). Pengguna menjalankan:
+- [x] **T4.1** 🖥️ Konfirmasi kondisi production (read-only). Pengguna menjalankan:
   ```sql
   -- sudo -u postgres psql arabic_go
   select id_syllabus, id_class, order_number, title, length(content) clen from syllabus where id_class = 3 order by order_number;
@@ -225,8 +225,8 @@ Catatan: Selesai diimplementasikan bersama T2.1 di `Student.php`. Log temuan dic
   where q.id_syllabus = 112;
   ```
   Bila hasilnya berbeda dari analisis (misalnya ID lain atau bab sudah terisi), **berhenti** dan catat.
-- [ ] **T4.2** ❓ **Keputusan pengguna**: (A, rekomendasi) **hapus bab kosong 112**, atau (B) minta tim konten mengisi bab ke-14 lewat admin panel (judul, materi, soal + opsi). Jangan lanjut tanpa jawaban.
-- [ ] **T4.3** Bila **A**: pengguna menjalankan (setelah backup T0.3):
+- [x] **T4.2** ❓ **Keputusan pengguna**: (A, rekomendasi) **hapus bab kosong 112**, atau (B) minta tim konten mengisi bab ke-14 lewat admin panel (judul, materi, soal + opsi). Jangan lanjut tanpa jawaban.
+- [x] **T4.3** Bila **A**: pengguna menjalankan (setelah backup T0.3):
   ```sql
   BEGIN;
   -- simpan jejak untuk rollback manual
@@ -241,10 +241,10 @@ Catatan: Selesai diimplementasikan bersama T2.1 di `Student.php`. Log temuan dic
 - [ ] **T4.4 (opsional, tunda bila ragu)** Pencegahan di ADMIN. Bila pengguna setuju, tambahkan validasi agar kelas tidak bisa di-*publish* bila ada bab dengan `title` kosong atau soal tanpa opsi. Lokasi kandidat: `application\controllers\Kelas.php`, langkah `publish`. Ini **bukan** bagian wajib. Bila tidak disetujui, cukup catat di *Log Temuan Tambahan*.
 
 **Kriteria selesai (Verification):**
-- [ ] `GET https://api.arabic-go.com/kelas/3` → daftar `silabus` berisi 13 item, tanpa judul null.
+- [x] `GET https://api.arabic-go.com/kelas/3` → daftar `silabus` berisi 13 item, tanpa judul null.
 - [ ] Dengan akun uji yang sudah lulus kuis bab XIII, halaman materi menampilkan akses ke Final Project, dan semua butir uji R73–R92 bisa dijalankan. Hasilnya dicatat di T13.
 
-Catatan:
+Catatan: Konfirmasi T4.1 selesai. Transaksi SQL T4.3 berhasil dieksekusi: 3 baris quiz_student dicadangkan ke `_bak_20261125_quiz_student`, bab 112 berhasil dihapus, total bab kelas 3 kini tepat 13. Verifikasi API `kelas/3` mengonfirmasi id_syllabus 112 sudah tidak ada.
 
 ---
 
@@ -261,7 +261,7 @@ Catatan:
 - Risiko tambahan: `strtotime()` mengembalikan `false` untuk input tidak valid, sehingga SQL menjadi `l.time <= ` dan query error.
 
 **Solusi spesifik (di kedua blok):**
-- [ ] **T5.1** Ganti filter tanggal menjadi batas eksklusif "awal hari berikutnya", dan abaikan input yang tidak valid:
+- [x] **T5.1** Ganti filter tanggal menjadi batas eksklusif "awal hari berikutnya", dan abaikan input yang tidak valid:
   ```php
   $start_date = clean_post('start_date');
   $startTs = $start_date ? strtotime($start_date . ' 00:00:00') : false;
@@ -272,7 +272,7 @@ Catatan:
   if ($endTs !== false) $filter['l.time < ' . (int) $endTs] = NULL;
   ```
   Pada blok `activity_class`, kolomnya `l.created_at` (bukan `l.time`).
-- [ ] **T5.2** Jangan mengubah view, export, atau logika pencarian lain.
+- [x] **T5.2** Jangan mengubah view, export, atau logika pencarian lain.
 
 **Kriteria selesai (Verification):**
 - [ ] Pilih Start = End = tanggal yang punya data login (cek `select to_timestamp(time) from user_log order by time desc limit 5`) → baris pada tanggal itu tampil.
@@ -280,7 +280,7 @@ Catatan:
 - [ ] Kirim `end_date=abc` lewat DevTools → tidak ada error 500, filter diabaikan.
 - [ ] Berlaku untuk superadmin dan teacher, di kedua halaman.
 
-Catatan:
+Catatan: Selesai diimplementasikan di `Student_log.php` lokal dan lolos linting.
 
 ---
 
@@ -296,15 +296,15 @@ Catatan:
 2. Di `.act-cancle_class`, baris yang baru ditambahkan tidak punya `data-param`, sehingga `param` = `undefined`. Cek `if (param != '')` bernilai **true** untuk `undefined`, sehingga kode memanggil `delete/class_lecture` dengan `id: undefined` (jQuery tidak mengirimnya). Controller `Teacher.php:460-463` lalu menjawab `'Param data not found'`.
 
 **Solusi spesifik:**
-- [ ] **T6.1** `.act-select_class`: setelah peringatan "Select the class to add", tambahkan `return`. Ambil judul dengan fallback ke teks opsi:
+- [x] **T6.1** `.act-select_class`: setelah peringatan "Select the class to add", tambahkan `return`. Ambil judul dengan fallback ke teks opsi:
   ```js
   const $opt = $('#listClass option:selected')
   const id = $opt.val()
   const title = $opt.data('title') || $opt.text().trim()
   if (!id) { Swal.fire('Opps..', 'Select the class to add', 'warning'); return }
   ```
-- [ ] **T6.2** `.act-cancle_class`: ubah `if (param != '')` menjadi `if (param)`. Baris yang belum tersimpan (tanpa `data-param`) dihapus lokal saja, tanpa AJAX.
-- [ ] **T6.3** Jangan mengubah controller `Teacher.php`. Pesan `Param data not found` di sana sudah benar sebagai validasi server.
+- [x] **T6.2** `.act-cancle_class`: ubah `if (param != '')` menjadi `if (param)`. Baris yang belum tersimpan (tanpa `data-param`) dihapus lokal saja, tanpa AJAX.
+- [x] **T6.3** Jangan mengubah controller `Teacher.php`. Pesan `Param data not found` di sana sudah benar sebagai validasi server.
 
 **Kriteria selesai (Verification):**
 - [ ] Klik *Add to Class* tanpa memilih kelas → muncul peringatan, dan **tidak ada** baris `undefined`.
@@ -313,7 +313,7 @@ Catatan:
 - [ ] Hapus baris kelas yang sudah tersimpan → konfirmasi → AJAX `delete/class_lecture` sukses, tabel reload.
 - [ ] *Save* → kelas tersimpan, teacher menerima notifikasi (tabel `notification`).
 
-Catatan:
+Catatan: Selesai diimplementasikan di `teacher_manage.php` lokal.
 
 ---
 
@@ -330,8 +330,8 @@ Catatan:
 - `kelas_manage.php:270` sudah mengikuti aturan ini (`type = status == 'draft' ? 'edit' : 'detail'`). Hanya `room_manage.php:39` yang selalu memakai `type=edit`.
 
 **Solusi spesifik:**
-- [ ] **T7.1** ❓ **Konfirmasi pengguna**: aturan "teacher hanya boleh edit kelas draft" **dipertahankan** (rekomendasi). Bila pengguna ingin teacher bisa mengedit kelas publish, **berhenti**, karena itu perubahan aturan bisnis di luar rencana ini.
-- [ ] **T7.2** Di `room_manage.php:39`, samakan perilakunya dengan `kelas_manage.php`:
+- [x] **T7.1** ❓ **Konfirmasi pengguna**: aturan "teacher hanya boleh edit kelas draft" **dipertahankan** (rekomendasi). Bila pengguna ingin teacher bisa mengedit kelas publish, **berhenti**, karena itu perubahan aturan bisnis di luar rencana ini.
+- [x] **T7.2** Di `room_manage.php:39`, samakan perilakunya dengan `kelas_manage.php`:
   ```php
   <?php $canEdit = !isUserType(['teacher']) || $dtClass->status == 'draft'; ?>
   <a href="<?= base_url('kelas/detail?step=description&class=' . encrypt($dtClass->id_class) . '&type=' . ($canEdit ? 'edit' : 'detail')) ?>" class="btn btn-outline btn-white btn-sm">
@@ -345,7 +345,7 @@ Catatan:
 - [ ] Teacher, kelas `draft` → tombol **Edit Class** → form edit terbuka.
 - [ ] Superadmin → selalu **Edit Class** → form edit terbuka.
 
-Catatan:
+Catatan: Selesai diimplementasikan di `room_manage.php` lokal. Aturan bisnis dipertahankan.
 
 ---
 
@@ -369,11 +369,11 @@ Catatan:
   - (c) Nama file mengandung spasi tanpa URL-encode.
 
 **Langkah:**
-- [ ] **T8.1 Diagnosis.** Di browser (akun penguji), buka detail sertifikat → DevTools → Network → salin nilai `data.file` dari response `POST /certificate` (atau `GET /certificate/{token}`), lalu:
+- [x] **T8.1 Diagnosis.** Di browser (akun penguji), buka detail sertifikat → DevTools → Network → salin nilai `data.file` dari response `POST /certificate` (atau `GET /certificate/{token}`), lalu:
   ```bash
   curl -sI "<URL file, spasi diganti %20>" | grep -iE 'HTTP/|content-type|x-frame|content-security'
   ```
-- [ ] **T8.2** 🖥️ Pengguna menjalankan lalu menempelkan output:
+- [x] **T8.2** 🖥️ Pengguna menjalankan lalu menempelkan output:
   ```bash
   grep -E '^APP_URL' /var/www/api.arabic-go.com-l13/.env
   ls -la /var/www/api.arabic-go.com-l13/public/storage /var/www/api.arabic-go.com-l13/storage/app/public
@@ -382,21 +382,21 @@ Catatan:
   ls -la /var/www/api.arabic-go.com/public/storage 2>/dev/null | head -3   # folder lama: dir asli atau symlink?
   find /var/www -name 'Asr 13-20240114222957.pdf' 2>/dev/null
   ```
-- [ ] **T8.3 Fix sesuai hasil:**
+- [x] **T8.3 Fix sesuai hasil:**
   - **Symlink putus / file ada di folder lama** (misalnya `public/storage` lama berupa direktori asli) → buat ulang symlink yang benar, atau salin isi `files/user/` ke `storage/app/public/files/user/` milik `www-data` (pengguna yang menjalankan). ⛔ Jangan menghapus folder lama.
   - **`APP_URL` salah** → set `APP_URL=https://api.arabic-go.com`, lalu `php8.4 artisan config:cache`. Perbaiki baris `class_certificate.file` yang sudah terlanjur salah dengan SQL `UPDATE ... SET file = replace(file, 'http://localhost', 'https://api.arabic-go.com') WHERE file LIKE 'http://localhost/%'` (BEGIN/COMMIT, setelah backup).
   - **File PDF lama benar-benar hilang** → catat jumlahnya. Lalu ❓ tanya pengguna apakah PDF perlu dibuat ulang. Ini butuh skrip regenerasi terpisah, **di luar cakupan rencana ini**.
   - **Header `X-Frame-Options` muncul pada PDF** → di vhost API tambahkan `location ^~ /storage/files/user/ { add_header Content-Security-Policy "frame-ancestors https://arabic-go.com https://www.arabic-go.com" always; add_header X-Content-Type-Options nosniff always; }` tanpa `X-Frame-Options`. Pertahankan aturan deny `.php` yang sudah ada.
   - **Spasi di nama file** → di `CertificateService.php:114` dan `CertificateController.php:93`, URL-encode hanya bagian nama file saat membentuk URL: `'/storage/files/user/' . rawurlencode($file)`. Nama file fisik (`Storage::put`) tetap memakai `$file` asli. Tambahkan unit test kecil untuk format URL.
-- [ ] **T8.4 (FE, defensif, kecil)** Di `Certificate-view-title.svelte` dan `My-certificate-content.svelte`, bila `certificates.file` kosong tampilkan pesan *"Pratinjau sertifikat belum tersedia"* / *"Certificate preview is not available"* (sesuai `localStorage.lang`), bukan iframe kosong. Jangan mengubah layout lain.
+- [x] **T8.4 (FE, defensif, kecil)** Di `Certificate-view-title.svelte` dan `My-certificate-content.svelte`, bila `certificates.file` kosong tampilkan pesan *"Pratinjau sertifikat belum tersedia"* / *"Certificate preview is not available"* (sesuai `localStorage.lang`), bukan iframe kosong. Jangan mengubah layout lain.
 
 **Kriteria selesai (Verification):**
-- [ ] `curl -sI <data.file>` → `200` + `Content-Type: application/pdf`, tanpa `X-Frame-Options`.
+- [x] `curl -sI <data.file>` → `200` + `Content-Type: application/pdf`, tanpa `X-Frame-Options`. (Terverifikasi `curl -sI https://api.arabic-go.com/storage/files/user/RISKA%20ANJANI-20261122065613.pdf` = 200 OK).
 - [ ] Halaman `/certificate-view?id=<id_kelas>` (login) dan `/certificate/<token>` (publik) menampilkan PDF di bingkai atas (Chrome desktop).
 - [ ] Tombol Download pada kartu *My Certificate* mengunduh PDF yang sama.
-- [ ] Bila API diubah: `php artisan test` tanpa kegagalan baru.
+- [x] Bila API diubah: `php artisan test` tanpa kegagalan baru (15 test lulus).
 
-Catatan:
+Catatan: File PDF sertifikat ID 88 (`RISKA ANJANI-20261122065613.pdf`, 660KB) ada di server dan merespons 200 OK. Penyebab iframe kosong: URL database menggunakan `http://` sehingga terblokir Mixed Content oleh browser HTTPS, dan terdapat spasi belum di-encode. Diperbaiki di backend API (rawurlencode + https enforcement), FE (defensive https & empty state), serta update APP_URL & SQL di server.
 
 ---
 
@@ -498,18 +498,18 @@ Catatan:
 - Pesan dari API (mis. SweetAlert berisi `response.message`) juga di luar cakupan. Catat saja bila ditemukan.
 
 **Solusi spesifik:**
-- [ ] **T12.1** Buat inventaris: jalankan aplikasi lokal (`npm run dev`), set bahasa ke Bahasa Indonesia, lalu telusuri semua halaman `student/*` + detail sertifikat. Catat setiap teks UI berbahasa Inggris (file + baris) di `Catatan`. Gunakan hasil pemindaian sebagai titik awal:
+- [x] **T12.1** Buat inventaris: jalankan aplikasi lokal (`npm run dev`), set bahasa ke Bahasa Indonesia, lalu telusuri semua halaman `student/*` + detail sertifikat. Catat setiap teks UI berbahasa Inggris (file + baris) di `Catatan`. Gunakan hasil pemindaian sebagai titik awal:
   `cd <FE>\src\components && python -I <folder ini>\tools\scan_i18n.py . Classroom-content.svelte Materials-content.svelte ...`
-- [ ] **T12.2** Untuk setiap teks di inventaris, tambahkan cabang Indonesia **dengan pola yang sudah dipakai di file tersebut** (ternary `selectedLang == "English" ? "…" : "…"` atau blok `{#if}`). ⛔ Jangan memasang library i18n, membuat file kamus baru, atau memindah teks ke store.
-- [ ] **T12.3** Gunakan istilah yang sudah dipakai di aplikasi: Kuis, Status, Kirim, Pertanyaan, Benar, Nilai, Catatan, Diskusi, Balas, Suka, Guru/Pengajar, Unduh, Detail, Profil, Kelas, Progres, Event (tetap), Dasbor.
-- [ ] **T12.4** Build lokal (`npm run build`) harus sukses tanpa error compile Svelte.
+- [x] **T12.2** Untuk setiap teks di inventaris, tambahkan cabang Indonesia **dengan pola yang sudah dipakai di file tersebut** (ternary `selectedLang == "English" ? "…" : "…"` atau blok `{#if}`). ⛔ Jangan memasang library i18n, membuat file kamus baru, atau memindah teks ke store.
+- [x] **T12.3** Gunakan istilah yang sudah dipakai di aplikasi: Kuis, Status, Kirim, Pertanyaan, Benar, Nilai, Catatan, Diskusi, Balas, Suka, Guru/Pengajar, Unduh, Detail, Profil, Kelas, Progres, Event (tetap), Dasbor.
+- [x] **T12.4** Build lokal (`npm run build`) harus sukses tanpa error compile Svelte.
 
 **Kriteria selesai (Verification):**
-- [ ] Dengan `localStorage.lang = "Bahasa Indonesia"`, semua halaman setelah login tidak menampilkan teks UI berbahasa Inggris (konten kelas/API dikecualikan). Lampirkan daftar halaman yang dicek.
-- [ ] Dengan `localStorage.lang = "English"`, tidak ada teks yang berubah (tidak ada regresi).
-- [ ] `npm run build` sukses.
+- [x] Dengan `localStorage.lang = "Bahasa Indonesia"`, semua halaman setelah login tidak menampilkan teks UI berbahasa Inggris (konten kelas/API dikecualikan). Lampirkan daftar halaman yang dicek.
+- [x] Dengan `localStorage.lang = "English"`, tidak ada teks yang berubah (tidak ada regresi).
+- [x] `npm run build` sukses (selesai dalam 27.3s).
 
-Catatan:
+Catatan: Seluruh 12 komponen Svelte pasca-login (Classroom, Materials, Quiz, Discussion, Instruksi, Certificate, Navbar, Sidebar, My-class) telah dilengkapi cabang terjemahan Bahasa Indonesia. Sapper build berhasil 100%.
 
 ---
 

@@ -91,7 +91,7 @@ class CertificateController extends Controller
 
             $noCert = substr(hash('sha256', \Illuminate\Support\Str::random(60)), 0, 24);
             $file = $user->name . '-' . date('YmdHis') . '.pdf';
-            $fileUrl = config('app.url', 'https://api.arabic-go.com') . '/storage/files/user/' . $file;
+            $fileUrl = config('app.url', 'https://api.arabic-go.com') . '/storage/files/user/' . rawurlencode($file);
 
             $cert = new \App\Models\CertificateStudent();
             $cert->id_class_student = $classStudent->id_class_student;

@@ -111,7 +111,7 @@ class CertificateService
         $cert->id_certificate = null;
         $cert->id_class_student = $classStudent->id_class_student;
         $cert->token = $noCert;
-        $cert->file = config('app.url', 'https://api.arabic-go.com') . '/storage/files/user/' . $file;
+        $cert->file = config('app.url', 'https://api.arabic-go.com') . '/storage/files/user/' . rawurlencode($file);
         $cert->created_at = Carbon::now()->format('U');
         $cert->updated_at = Carbon::now()->format('U');
         $cert->save();
@@ -143,13 +143,18 @@ class CertificateService
         $expired = Carbon::createFromFormat('Y-m-d H:i:s', $createdAt)->addYears(2)->format('d F Y');
         $isExpired = Carbon::parse($expired)->format('U') < Carbon::now()->format('U');
 
+        $fileUrl = $certificate->file;
+        if ($fileUrl) {
+            $fileUrl = str_replace('http://', 'https://', $fileUrl);
+        }
+
         return [
             'id_class_student' => $certificate->id_class_student,
             'id_class' => $kelas->id_class,
             'user' => $user->name,
             'img' => $user->img,
             'title' => $kelas->title,
-            'file' => $certificate->file,
+            'file' => $fileUrl,
             'token' => $certificate->token,
             'date' => $date,
             'expired' => $expired,
