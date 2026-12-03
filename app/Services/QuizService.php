@@ -63,11 +63,36 @@ class QuizService
             ->orderBy('order_number', 'asc')
             ->get();
 
+        if ($sections->isEmpty()) {
+            return [];
+        }
+
+        // Batch-load questions and options of every section (was 1 query per section and
+        // 1 per question). Same ORDER BY as before, grouped per parent afterwards.
+        $questionRows = DB::table('question')
+            ->select('id_question', 'id_quiz_section', 'question as soal', 'type as tipe_soal', 'desc', 'image')
+            ->whereIn('id_quiz_section', $sections->pluck('id_quiz_section')->all())
+            ->orderBy('order_number', 'ASC')
+            ->get();
+
+        $optionRows = $this->loadOptionsByQuestion($questionRows->pluck('id_question')->all());
+
+        $questionsBySection = [];
+        foreach ($questionRows as $row) {
+            $sectionId = $row->id_quiz_section;
+            unset($row->id_quiz_section);
+            $questionsBySection[$sectionId][] = $row;
+        }
+
         $result = [];
         $orderNumber = 1;
 
         foreach ($sections as $section) {
-            $questions = $this->getQuestions($section->id_quiz_section, $orderNumber);
+            $questions = $this->buildQuestions(
+                collect($questionsBySection[$section->id_quiz_section] ?? []),
+                $optionRows,
+                $orderNumber
+            );
             $section->quiz = $questions['questions'];
             $orderNumber = $questions['next_order'];
             $result[] = $section;
@@ -84,11 +109,45 @@ class QuizService
             ->orderBy('order_number', 'ASC')
             ->get();
 
+        return $this->buildQuestions(
+            $questions,
+            $this->loadOptionsByQuestion($questions->pluck('id_question')->all()),
+            $startOrder
+        );
+    }
+
+    /**
+     * @return array<int, \Illuminate\Support\Collection> options (id_option, option, image) per question id
+     */
+    private function loadOptionsByQuestion(array $questionIds): array
+    {
+        $grouped = [];
+
+        foreach (array_chunk($questionIds, 5000) as $chunk) {
+            $rows = DB::table('option')
+                ->select('id_option', 'id_question', 'option', 'image')
+                ->whereIn('id_question', $chunk)
+                ->orderBy('order_number', 'ASC')
+                ->get();
+
+            foreach ($rows as $row) {
+                $questionId = $row->id_question;
+                unset($row->id_question);
+                $grouped[$questionId] ??= collect();
+                $grouped[$questionId]->push($row);
+            }
+        }
+
+        return $grouped;
+    }
+
+    private function buildQuestions($questions, array $optionsByQuestion, int $startOrder): array
+    {
         $orderNumber = $startOrder;
         $result = [];
 
         foreach ($questions as $question) {
-            $options = $this->getOptions($question->id_question);
+            $options = $optionsByQuestion[$question->id_question] ?? collect();
 
             if ($question->tipe_soal === 'match_option') {
                 $matchOptions = [];
@@ -210,19 +269,27 @@ class QuizService
         $counter = count($quizzes);
         $rightChoice = 0;
 
+        // Batch-load the options/questions every answer refers to (was 2-3 queries per answer).
+        // `id_quiz` holds an option id (match) or a question id (short answer / multiple choice).
+        $ids = array_values(array_unique(array_map(fn($q) => $q['id_quiz'], $quizzes)));
+
+        $optionById = collect();
+        $questionById = collect();
+        $optionsByQuestion = collect();
+        if (!empty($ids)) {
+            $optionById = DB::table('option')->select('id_option', 'option')->whereIn('id_option', $ids)->get()->keyBy('id_option');
+            $questionById = DB::table('question')->select('id_question', 'text_answere')->whereIn('id_question', $ids)->get()->keyBy('id_question');
+            $optionsByQuestion = DB::table('option')->select('id_question', 'is_true', 'option')->whereIn('id_question', $ids)->get()->groupBy('id_question');
+        }
+
         foreach ($quizzes as $quiz) {
-            $answer = DB::table('option')
-                ->select('option')
-                ->where('id_option', $quiz['id_quiz'])
-                ->first();
+            $key = is_numeric($quiz['id_quiz']) ? (int) $quiz['id_quiz'] : $quiz['id_quiz'];
+            $answer = $optionById->get($key);
 
             $typeAnswer = explode('#', $quiz['pilihan'])[0];
 
             if ($typeAnswer === 'short_answer') {
-                $ans = DB::table('question')
-                    ->select('text_answere')
-                    ->where('id_question', $quiz['id_quiz'])
-                    ->first();
+                $ans = $questionById->get($key);
 
                 if ($ans && strtolower($ans->text_answere) === strtolower(explode('#', $quiz['pilihan'])[1])) {
                     $rightChoice++;
@@ -232,10 +299,7 @@ class QuizService
                     $rightChoice++;
                 }
             } else {
-                $answerOptions = DB::table('option')
-                    ->select('is_true', 'option')
-                    ->where('id_question', $quiz['id_quiz'])
-                    ->get();
+                $answerOptions = $optionsByQuestion->get($key, collect());
 
                 foreach ($answerOptions as $ans) {
                     if ($ans->option === $quiz['pilihan'] && $ans->is_true == 1) {
@@ -262,11 +326,15 @@ class QuizService
         $quizStudent->grade = $grade;
         $quizStudent->save();
 
+        $ids = array_values(array_unique(array_map(fn($q) => $q['id_quiz'], $quizzes)));
+        $optionById = empty($ids) ? collect() : DB::table('option')
+            ->select('id_question', 'id_option')
+            ->whereIn('id_option', $ids)
+            ->get()
+            ->keyBy('id_option');
+
         foreach ($quizzes as $quiz) {
-            $answer = DB::table('option')
-                ->select('id_question', 'id_option')
-                ->where('id_option', $quiz['id_quiz'])
-                ->first();
+            $answer = $optionById->get(is_numeric($quiz['id_quiz']) ? (int) $quiz['id_quiz'] : $quiz['id_quiz']);
 
             if ($answer) {
                 $quizAnswer = new QuizAnswer();

@@ -117,6 +117,31 @@ class Helper
         ]);
     }
 
+    /**
+     * Record an "activity" user_log row (status=false) at most once per throttle window.
+     *
+     * Only the newest activity row is read (MyClassService/UserService today_spent), so
+     * skipping rows inside the window shifts today_spent by less than the window length
+     * while avoiding an INSERT on every authenticated API hit.
+     */
+    public static function touchUserActivity($id)
+    {
+        $window = (int) config('app-settings.performance.activity_log_throttle_seconds', 60);
+
+        if ($window > 0) {
+            try {
+                // add() only succeeds when the key is absent: first request in the window wins.
+                if (!\Illuminate\Support\Facades\Cache::add('user_log:activity:' . $id, 1, $window)) {
+                    return;
+                }
+            } catch (\Throwable $e) {
+                // Cache unavailable: fall back to the old always-insert behaviour.
+            }
+        }
+
+        self::updateUserLog(false, $id);
+    }
+
     public static function secToHour($sec)
     {
         return round($sec / 3600, 1);

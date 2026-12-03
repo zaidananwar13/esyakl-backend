@@ -83,10 +83,54 @@ class MyClassService
         $classes = [];
         $projects = [];
 
+        if (count($classProgress) === 0) {
+            return ['classes' => $classes, 'projects' => $projects];
+        }
+
+        // Batch-load what used to be queried per enrolled class (N+1).
+        $classIds = collect($classProgress)->pluck('id_kelas')->unique()->values()->all();
+        $classStudentIds = collect($classProgress)->pluck('id_class_student')->all();
+
+        $kelas = Kelas::select('id_class as id_kelas', 'image as gambar', 'title as judul')
+            ->whereIn('id_class', $classIds)
+            ->get()
+            ->keyBy('id_kelas');
+
+        // syllabus_student <-> class_student is 1:1; keep the first row per enrollment.
+        $historyRows = [];
+        foreach (DB::table('syllabus_student')
+            ->join('class_student', 'class_student.id_class_student', '=', 'syllabus_student.id_class_student')
+            ->whereIn('syllabus_student.id_class_student', $classStudentIds)
+            ->select('class_student.id_class', 'class_student.id_class_student', 'id_syllabus', 'class_student.expired_at')
+            ->get() as $row) {
+            $historyRows[$row->id_class_student] ??= $row;
+        }
+
+        $historySyllabusIds = array_values(array_unique(array_map(fn($h) => $h->id_syllabus, $historyRows)));
+        $syllabusOrder = empty($historySyllabusIds) ? collect() : Syllabus::whereIn('id_syllabus', $historySyllabusIds)
+            ->toBase()
+            ->pluck('order_number', 'id_syllabus');
+
+        // Highest order_number per class (DESC = NULLS FIRST in PostgreSQL, like the old ORDER BY ... DESC LIMIT 1).
+        $historyClassIds = array_values(array_unique(array_map(fn($h) => $h->id_class, $historyRows)));
+        $lastOrder = [];
+        if (!empty($historyClassIds)) {
+            foreach (DB::table('syllabus')
+                ->selectRaw('DISTINCT ON (id_class) id_class, order_number')
+                ->whereIn('id_class', $historyClassIds)
+                ->whereNotNull('title')
+                ->where('title', '!=', '')
+                ->orderBy('id_class')
+                ->orderBy('order_number', 'DESC')
+                ->get() as $row) {
+                $lastOrder[$row->id_class] = $row->order_number;
+            }
+        }
+
+        $projectContext = $this->loadProjectContext($classIds, $classStudentIds);
+
         foreach ($classProgress as $class) {
-            $classData = Kelas::select('id_class as id_kelas', 'image as gambar', 'title as judul')
-                ->where('id_class', $class['id_kelas'])
-                ->first();
+            $classData = $kelas->get($class['id_kelas']);
 
             if (!$classData) {
                 continue;
@@ -95,54 +139,29 @@ class MyClassService
             $classTemp = $classData->toArray();
             $classTemp['status_class'] = $class->status_class ?? 'On';
 
-            $history = DB::table('syllabus_student')
-                ->join('class_student', 'class_student.id_class_student', '=', 'syllabus_student.id_class_student')
-                ->where('syllabus_student.id_class_student', $class['id_class_student'])
-                ->select('class_student.id_class', 'class_student.id_class_student', 'id_syllabus', 'syllabus_student.created_at')
-                ->orderBy('class_student.id_class_student', 'DESC')
-                ->first();
+            $history = $historyRows[$class['id_class_student']] ?? null;
 
             $classTemp['last_material'] = "You haven't taken a syllabus yet";
 
             if ($history) {
-                $syllabus = Syllabus::select('order_number')
-                    ->where('id_syllabus', $history->id_syllabus)
-                    ->first();
-                $classTemp['last_material'] = $syllabus ? $syllabus->order_number : 0;
+                $classTemp['last_material'] = $syllabusOrder->has($history->id_syllabus)
+                    ? $syllabusOrder[$history->id_syllabus]
+                    : 0;
             }
 
-            $projectData = $this->getProjectStatus($class['id_kelas'], $class['id_class_student']);
+            $projectData = $this->getProjectStatus($class['id_kelas'], $class['id_class_student'], $projectContext);
             $classTemp['project_class'] = $projectData['project_class'];
             if ($projectData['project']) {
                 $projects[] = $projectData['project'];
             }
 
             if ($history) {
-                $lastSyllabus = Syllabus::select('order_number')
-                    ->where('id_class', $history->id_class)
-                    ->whereNotNull('title')
-                    ->where('title', '!=', '')
-                    ->orderBy('order_number', 'DESC')
-                    ->first();
-
-                $mySyllabus = Syllabus::select('order_number')
-                    ->where('id_syllabus', $history->id_syllabus)
-                    ->first();
-
                 $classTemp['progress_class'] = [
-                    $mySyllabus ? $mySyllabus->order_number : 0,
-                    $lastSyllabus ? $lastSyllabus->order_number : 0
+                    $syllabusOrder->has($history->id_syllabus) ? $syllabusOrder[$history->id_syllabus] : 0,
+                    array_key_exists($history->id_class, $lastOrder) ? $lastOrder[$history->id_class] : 0,
                 ];
 
-                $histories = DB::table('syllabus_student')
-                    ->join('class_student', 'class_student.id_class_student', '=', 'syllabus_student.id_class_student')
-                    ->where('syllabus_student.id_class_student', $class['id_class_student'])
-                    ->select('class_student.expired_at')
-                    ->first();
-
-                if ($histories) {
-                    $classTemp['expired'] = Carbon::createFromTimestamp($histories->expired_at, config('app.timezone'))->format('d M Y');
-                }
+                $classTemp['expired'] = Carbon::createFromTimestamp($history->expired_at, config('app.timezone'))->format('d M Y');
             } else {
                 $classTemp['progress_class'] = [0, 0];
                 $classTemp['expired'] = 'N/A';
@@ -158,16 +177,31 @@ class MyClassService
     {
         $classes = [];
 
-        foreach ($classCompleted as $class) {
-            $completion = ClassStudent::select('completed_at')
-                ->where('id_class', $class['id_kelas'])
-                ->where('id_user', $userId)
-                ->whereNotNull('completed_at')
-                ->first();
+        if (count($classCompleted) === 0) {
+            return $classes;
+        }
 
-            $classData = Kelas::select('id_class', 'image as gambar', 'title as judul')
-                ->where('id_class', $class['id_kelas'])
-                ->first();
+        $classIds = collect($classCompleted)->pluck('id_kelas')->unique()->values()->all();
+
+        // First completed enrollment per class (same row the old per-class ->first() returned).
+        $completions = [];
+        foreach (ClassStudent::select('id_class', 'completed_at')
+            ->whereIn('id_class', $classIds)
+            ->where('id_user', $userId)
+            ->whereNotNull('completed_at')
+            ->toBase()
+            ->get() as $row) {
+            $completions[$row->id_class] ??= $row;
+        }
+
+        $kelas = Kelas::select('id_class', 'image as gambar', 'title as judul')
+            ->whereIn('id_class', $classIds)
+            ->get()
+            ->keyBy('id_class');
+
+        foreach ($classCompleted as $class) {
+            $completion = $completions[$class['id_kelas']] ?? null;
+            $classData = $kelas->get($class['id_kelas']);
 
             if ($classData && $completion) {
                 $classTemp = $classData->toArray();
@@ -183,52 +217,78 @@ class MyClassService
     {
         $classes = [];
 
-        $expiredEnrollments = ClassStudent::select('id_class_student', 'expired_at')
+        // completed_at/id_class come from the same row the old code re-queried per enrollment.
+        $expiredEnrollments = ClassStudent::select('id_class_student', 'expired_at', 'id_class', 'completed_at')
             ->where('expired_at', '<=', Carbon::now()->format('U'))
             ->where('id_user', $userId)
             ->get();
 
-        foreach ($expiredEnrollments as $enrollment) {
-            $expiredClass = ClassStudent::select('id_class')
-                ->where('id_class_student', $enrollment->id_class_student)
-                ->where('id_user', $userId)
-                ->whereNull('completed_at')
-                ->first();
+        $notCompleted = $expiredEnrollments->filter(fn($e) => $e->completed_at === null);
 
-            if ($expiredClass) {
-                $classData = Kelas::select('id_class', 'image as gambar', 'title as judul')
-                    ->where('id_class', $expiredClass->id_class)
-                    ->first();
+        if ($notCompleted->isEmpty()) {
+            return $classes;
+        }
 
-                if ($classData) {
-                    $classTemp = $classData->toArray();
-                    // Legacy data has placeholder expiries (e.g. expired_at = 1). The Laravel 8 API
-                    // showed today's date for those, never 1970-01-01.
-                    $classTemp['date'] = ((int) $enrollment->expired_at) > 31536000
-                        ? Carbon::createFromTimestamp($enrollment->expired_at, config('app.timezone'))->format('Y-m-d')
-                        : Carbon::now()->format('Y-m-d');
-                    $classes[] = $classTemp;
-                }
+        $kelas = Kelas::select('id_class', 'image as gambar', 'title as judul')
+            ->whereIn('id_class', $notCompleted->pluck('id_class')->filter()->unique()->values()->all())
+            ->get()
+            ->keyBy('id_class');
+
+        foreach ($notCompleted as $enrollment) {
+            $classData = $kelas->get($enrollment->id_class);
+
+            if ($classData) {
+                $classTemp = $classData->toArray();
+                // Legacy data has placeholder expiries (e.g. expired_at = 1). The Laravel 8 API
+                // showed today's date for those, never 1970-01-01.
+                $classTemp['date'] = ((int) $enrollment->expired_at) > 31536000
+                    ? Carbon::createFromTimestamp($enrollment->expired_at, config('app.timezone'))->format('Y-m-d')
+                    : Carbon::now()->format('Y-m-d');
+                $classes[] = $classTemp;
             }
         }
 
         return $classes;
     }
 
-        public function getProjectStatus(int $classId, int $classStudentId): array
+    /**
+     * Projects of the given classes + the student's project rows, for getProjectStatus().
+     */
+    private function loadProjectContext(array $classIds, array $classStudentIds): array
     {
-        $project = Project::select('id_project')
-            ->where('id_class', $classId)
-            ->first();
+        $projects = [];
+        foreach (Project::select('id_project', 'id_class', 'title', 'pass_poin')
+            ->whereIn('id_class', $classIds)
+            ->toBase()
+            ->get() as $row) {
+            $projects[$row->id_class] ??= $row;
+        }
+
+        $projectUsers = [];
+        if (!empty($projects)) {
+            foreach (ProjectUser::select('id_project', 'id_class_student', 'expired', 'poin')
+                ->whereIn('id_project', array_map(fn($p) => $p->id_project, array_values($projects)))
+                ->whereIn('id_class_student', $classStudentIds)
+                ->toBase()
+                ->get() as $row) {
+                $projectUsers[$row->id_project . ':' . $row->id_class_student] ??= $row;
+            }
+        }
+
+        return ['projects' => $projects, 'project_users' => $projectUsers];
+    }
+
+        public function getProjectStatus(int $classId, int $classStudentId, ?array $context = null): array
+    {
+        $context ??= $this->loadProjectContext([$classId], [$classStudentId]);
+
+        $project = $context['projects'][$classId] ?? null;
 
         if (!$project) {
             return ['project_class' => 'No Project Yet', 'project' => null];
         }
 
-        $projectUser = ProjectUser::select('id_project', 'expired', 'poin')
-            ->where('id_project', $project->id_project)
-            ->where('id_class_student', $classStudentId)
-            ->first();
+        $projectUser = $context['project_users'][$project->id_project . ':' . $classStudentId] ?? null;
 
         // Same as the Laravel 8 API: a class whose project the student has not started is
         // "No Project Yet" (a string the dashboard renders), not null.
@@ -236,16 +296,9 @@ class MyClassService
             return ['project_class' => 'No Project Yet', 'project' => null];
         }
 
-        $projectPass = DB::table('project')
-            ->select('pass_poin')
-            ->where('id_project', $projectUser->id_project)
-            ->first();
-
-        $passPoin = $projectPass ? $projectPass->pass_poin : config('app-settings.grading.project_pass_score', 80);
-
-        $projectInfo = Project::select('title')
-            ->where('id_project', $projectUser->id_project)
-            ->first();
+        // project.pass_poin / title of the same project row (was 2 extra queries).
+        $passPoin = $project->pass_poin;
+        $projectInfo = $project;
 
         $projectExpired = Carbon::createFromTimestamp($projectUser->expired, config('app.timezone'));
         $present = Carbon::now();
@@ -293,24 +346,19 @@ class MyClassService
         // dashboard does arithmetic/formatting on it.
         public function calculateTodaySpent(int $userId): float
     {
-        $userLogins = UserLog::where('id_user', $userId)
+        // Earliest login (lowest id) whose UTC calendar date equals today's app-timezone date.
+        // Same rule as the old PHP loop (Carbon::parse(int) is UTC), filtered in SQL instead of
+        // loading every login row of the user.
+        $userLogin = Carbon::now();
+        $firstLoginToday = UserLog::where('id_user', $userId)
             ->where('status', true)
-            ->orderBy('id_user_log', 'DESC')
-            ->get();
+            ->whereBetween('time', self::utcDayRange(Carbon::now()->format('Y-m-d')))
+            ->orderBy('id_user_log', 'ASC')
+            ->value('time');
 
-        $today = Carbon::now()->format('d-m-Y');
-        $loginContainer = [];
-
-        foreach ($userLogins as $login) {
-            $loginDate = Carbon::parse($login->time)->format('d-m-Y');
-            if ($loginDate === $today) {
-                $loginContainer[] = $login->time;
-            }
+        if ($firstLoginToday !== null) {
+            $userLogin = Carbon::parse((int) $firstLoginToday);
         }
-
-        $userLogin = count($loginContainer) > 0
-            ? Carbon::parse($loginContainer[count($loginContainer) - 1])
-            : Carbon::now();
 
         $userLog = UserLog::where('id_user', $userId)
             ->where('status', false)
@@ -322,19 +370,32 @@ class MyClassService
         return Helper::secToHour((int) $userLogin->diffInSeconds($userLog, true));
     }
 
+        /**
+     * [start, end] unix range of the UTC calendar day named by $date (Y-m-d).
+     */
+    public static function utcDayRange(string $date): array
+    {
+        $start = Carbon::createFromFormat('Y-m-d H:i:s', $date . ' 00:00:00', 'UTC')->getTimestamp();
+
+        return [$start, $start + 86399];
+    }
+
         public function calculateMonthlySpent(int $userId): array
     {
+        // Only the time column is needed; skip model hydration for every login row.
         $logins = UserLog::where('id_user', $userId)
             ->where('status', true)
             ->orderBy('id_user_log', 'asc')
-            ->get();
+            ->toBase()
+            ->pluck('time');
 
         $months = [];
         $times = [];
         $temp = [];
 
-        foreach ($logins as $log) {
-            $month = Carbon::parse($log->time)->format('M');
+        foreach ($logins as $time) {
+            $time = (int) $time;
+            $month = Carbon::parse($time)->format('M');
             if (!in_array($month, $months)) {
                 if (!empty($temp)) {
                     $times[] = $temp;
@@ -342,7 +403,7 @@ class MyClassService
                 $temp = [];
                 $months[] = $month;
             }
-            $temp[] = $log->time;
+            $temp[] = $time;
         }
         if (!empty($temp)) {
             $times[] = $temp;

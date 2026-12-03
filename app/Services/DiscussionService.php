@@ -29,8 +29,16 @@ class DiscussionService
         $discussions = ClassDiscussion::where('id_class', $classId)->get();
         $result = [];
 
+        if ($discussions->isEmpty()) {
+            return $result;
+        }
+
+        // Batch-load users, views, likes and comments for every discussion (was N+1 per
+        // discussion and per comment).
+        $context = $this->loadDiscussionContext($discussions, $userId);
+
         foreach ($discussions as $discussion) {
-            $result[] = $this->formatDiscussion($discussion, $userId);
+            $result[] = $this->formatDiscussion($discussion, $userId, $context);
         }
 
         return $result;
@@ -103,16 +111,55 @@ class DiscussionService
         return ['success' => false, 'code' => 500, 'message' => 'Oops, something went wrong!'];
     }
 
-    private function formatDiscussion(ClassDiscussion $discussion, int $userId): array
+    private function loadDiscussionContext($discussions, int $userId): array
     {
-        $user = User::where('id_user', $discussion->owner)->first();
-        $views = DiscussionView::where('id_discussion', $discussion->id_class_discussion)->count();
-        $viewed = DiscussionView::where('id_discussion', $discussion->id_class_discussion)
-            ->where('id_user', $userId)
-            ->exists();
+        $discussionIds = $discussions->pluck('id_class_discussion')->all();
 
-        $likeData = $this->getLikeData('class_discussion', $discussion->id_class_discussion, $userId);
-        $comments = $this->getDiscussionComments($discussion->id_class_discussion, $userId);
+        $comments = Comment::where('commented', 'class_discussion')
+            ->whereIn('id_commented', $discussionIds)
+            ->get()
+            ->groupBy('id_commented');
+
+        $commentIds = $comments->flatten(1)->pluck('id_comment')->all();
+
+        $userIds = $discussions->pluck('owner')
+            ->merge($comments->flatten(1)->pluck('owner'))
+            ->filter()->unique()->values()->all();
+
+        $users = User::whereIn('id_user', $userIds)->get()->keyBy('id_user');
+
+        $views = DiscussionView::selectRaw('id_discussion, COUNT(*) AS total')
+            ->whereIn('id_discussion', $discussionIds)
+            ->groupBy('id_discussion')
+            ->toBase()
+            ->pluck('total', 'id_discussion');
+
+        $viewed = DiscussionView::whereIn('id_discussion', $discussionIds)
+            ->where('id_user', $userId)
+            ->toBase()
+            ->pluck('id_discussion')
+            ->flip();
+
+        return [
+            'users' => $users,
+            'comments' => $comments,
+            'views' => $views,
+            'viewed' => $viewed,
+            'likes' => [
+                'class_discussion' => $this->loadLikeData('class_discussion', $discussionIds, $userId),
+                'comment' => $this->loadLikeData('comment', $commentIds, $userId),
+            ],
+        ];
+    }
+
+    private function formatDiscussion(ClassDiscussion $discussion, int $userId, array $context): array
+    {
+        $user = $context['users']->get($discussion->owner);
+        $views = (int) ($context['views'][$discussion->id_class_discussion] ?? 0);
+        $viewed = $context['viewed']->has($discussion->id_class_discussion);
+
+        $likeData = $context['likes']['class_discussion'][$discussion->id_class_discussion] ?? self::emptyLikeData();
+        $comments = $this->getDiscussionComments($discussion->id_class_discussion, $userId, $context);
 
         return [
             'user' => [
@@ -135,16 +182,14 @@ class DiscussionService
         ];
     }
 
-    private function getDiscussionComments(int $discussionId, int $userId): array
+    private function getDiscussionComments(int $discussionId, int $userId, array $context): array
     {
-        $comments = Comment::where('commented', 'class_discussion')
-            ->where('id_commented', $discussionId)
-            ->get();
+        $comments = $context['comments']->get($discussionId, collect());
 
         $result = [];
         foreach ($comments as $comment) {
-            $user = User::where('id_user', $comment->owner)->first();
-            $likeData = $this->getLikeData('comment', $comment->id_comment, $userId);
+            $user = $context['users']->get($comment->owner);
+            $likeData = $context['likes']['comment'][$comment->id_comment] ?? self::emptyLikeData();
 
             $result[] = [
                 'user' => [
@@ -170,31 +215,46 @@ class DiscussionService
         return $result;
     }
 
-    private function getLikeData(string $type, int $id, int $userId): array
+    private static function emptyLikeData(): array
     {
-        $posts = LikePost::where('likeable', $type)
-            ->where('id_likeable', $id)
-            ->get();
+        return ['like' => 0, 'dislike' => 0, 'liked' => false, 'unliked' => false];
+    }
 
-        $like = 0;
-        $dislike = 0;
-        $liked = false;
-        $unliked = false;
+    /**
+     * Like/dislike counters for many posts of one type in a single query.
+     *
+     * @return array<int, array{like:int, dislike:int, liked:bool, unliked:bool}>
+     */
+    private function loadLikeData(string $type, array $ids, int $userId): array
+    {
+        $result = [];
 
-        foreach ($posts as $post) {
-            if ($post->type === 'like') {
-                $like++;
-                if ($post->owner === $userId) {
-                    $liked = true;
-                }
-            } elseif ($post->type === 'dislike') {
-                $dislike++;
-                if ($post->owner === $userId) {
-                    $unliked = true;
-                }
-            }
+        if (empty($ids)) {
+            return $result;
         }
 
-        return compact('like', 'dislike', 'liked', 'unliked');
+        $posts = LikePost::where('likeable', $type)
+            ->whereIn('id_likeable', $ids)
+            ->get();
+
+        foreach ($posts as $post) {
+            $data = $result[$post->id_likeable] ?? self::emptyLikeData();
+
+            if ($post->type === 'like') {
+                $data['like']++;
+                if ($post->owner === $userId) {
+                    $data['liked'] = true;
+                }
+            } elseif ($post->type === 'dislike') {
+                $data['dislike']++;
+                if ($post->owner === $userId) {
+                    $data['unliked'] = true;
+                }
+            }
+
+            $result[$post->id_likeable] = $data;
+        }
+
+        return $result;
     }
 }

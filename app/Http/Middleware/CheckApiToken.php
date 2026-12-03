@@ -48,7 +48,8 @@ class CheckApiToken
         ]);
         $request->setUserResolver(fn() => $user);
 
-        Helper::updateUserLog(false, $user->id_user);
+        // Throttled: at most one activity row per user per window (see Helper::touchUserActivity).
+        Helper::touchUserActivity($user->id_user);
 
         return $next($request);
     }

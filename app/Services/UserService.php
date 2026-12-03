@@ -767,23 +767,15 @@ class UserService
         // Submit point calculation
         \App\Http\Controllers\API\PointStudentController::submitPoint($user->id_user);
 
-        $userLogin = UserLog::where('id_user', $user->id_user)
+        // Earliest login today (UTC date == app-tz date, as before), filtered in SQL.
+        $firstLoginToday = UserLog::where('id_user', $user->id_user)
             ->where('status', true)
-            ->orderBy('id_user_log', 'DESC')
-            ->get();
+            ->whereBetween('time', MyClassService::utcDayRange(Carbon::now()->format('Y-m-d')))
+            ->orderBy('id_user_log', 'ASC')
+            ->value('time');
 
-        $today = Carbon::now()->format('d-m-Y');
-        $loginContainer = [];
-
-        foreach ($userLogin as $login) {
-            $loginTemp = Carbon::parse($login->time)->format('d-m-Y');
-            if ($loginTemp == $today) {
-                $loginContainer[] = $login->time;
-            }
-        }
-
-        $userLoginTime = count($loginContainer) > 0
-            ? Carbon::parse($loginContainer[count($loginContainer) - 1])
+        $userLoginTime = $firstLoginToday !== null
+            ? Carbon::parse((int) $firstLoginToday)
             : Carbon::now();
 
         $userLog = UserLog::where('id_user', $user->id_user)
@@ -797,7 +789,8 @@ class UserService
         $login = UserLog::where('id_user', $user->id_user)
             ->where('status', true)
             ->orderBy('id_user_log', 'asc')
-            ->get();
+            ->toBase()
+            ->get(['time']);
 
         $months = [];
         $times = [];

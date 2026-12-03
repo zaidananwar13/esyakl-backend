@@ -88,42 +88,75 @@ class ClassService
             'type as classType'
         )->get();
 
+        if ($classes->isEmpty()) {
+            return [];
+        }
+
+        // Batch-load everything that used to be queried per class (N+1).
+        $classIds = $classes->pluck('id_kelas')->all();
+
+        $langkah = Syllabus::selectRaw('id_class, COUNT(*) AS total')
+            ->whereIn('id_class', $classIds)
+            ->whereNotNull('title')
+            ->where('title', '!=', '')
+            ->groupBy('id_class')
+            ->toBase()
+            ->pluck('total', 'id_class');
+
+        $kategori = Kategori::select('id_class_level', 'level as judul')
+            ->whereIn('id_class_level', $classes->pluck('level')->filter()->unique()->values()->all())
+            ->get()
+            ->keyBy('id_class_level');
+
+        $jumlahUser = ClassStudent::selectRaw('id_class, COUNT(*) AS total')
+            ->whereIn('id_class', $classIds)
+            ->groupBy('id_class')
+            ->toBase()
+            ->pluck('total', 'id_class');
+
+        $reviewData = $this->getClassReviewDataBatch($classIds);
+
+        // First learning path per class (insertion order, like the old first()).
+        $learningPaths = [];
+        foreach (DB::table('learning_path_class')
+            ->join('learning_path', 'learning_path.id_learning_path', '=', 'learning_path_class.id_learning_path')
+            ->select('learning_path_class.id_class', 'learning_path.name')
+            ->whereIn('learning_path_class.id_class', $classIds)
+            ->orderBy('learning_path_class.id_learning_path_class', 'asc')
+            ->get() as $row) {
+            if (!array_key_exists($row->id_class, $learningPaths)) {
+                $learningPaths[$row->id_class] = $row->name;
+            }
+        }
+
+        $syllabi = $this->getClassSyllabusBatch($classIds);
+
         $result = [];
 
         foreach ($classes as $kelas) {
             $data = $kelas->toArray();
-            $data['langkah'] = Syllabus::where('id_class', $data['id_kelas'])
-                ->whereNotNull('title')
-                ->where('title', '!=', '')
-                ->count();
+            $data['langkah'] = (int) ($langkah[$data['id_kelas']] ?? 0);
 
-            $kategori = Kategori::select('level as judul')
-                ->where('id_class_level', $data['level'])
-                ->first();
+            $kat = $kategori->get($data['level']);
 
-            if (!$kategori) {
+            if (!$kat) {
                 continue;
             }
 
-            $data['kategori'] = $kategori->judul;
+            $data['kategori'] = $kat->judul;
             unset($data['id_kategori']);
             $data['classType'] = $data['classType'] ?? 'free';
             $data['gambar'] = MediaHelper::getMediaUrl($data['gambar']);
             $data['thumb'] = MediaHelper::getMediaUrl($data['thumb']);
-            $data['jumlah_user'] = ClassStudent::where('id_class', $data['id_kelas'])->count();
+            $data['jumlah_user'] = (int) ($jumlahUser[$data['id_kelas']] ?? 0);
 
-            $reviewData = $this->getClassReviewData($data['id_kelas']);
-            $data['rating'] = $reviewData['rating'];
-            $data['komentar'] = $reviewData['reviews'];
+            $review = $reviewData[$data['id_kelas']];
+            $data['rating'] = $review['rating'];
+            $data['komentar'] = $review['reviews'];
 
-            $learningPath = DB::table('learning_path_class')
-                ->join('learning_path', 'learning_path.id_learning_path', '=', 'learning_path_class.id_learning_path')
-                ->select('learning_path.name')
-                ->where('id_class', $data['id_kelas'])
-                ->first();
-
-            $data['learningPath'] = $learningPath ? $learningPath->name : 'Unsorted';
-            $data['silabus'] = $this->getClassSyllabus($data['id_kelas']);
+            $learningPath = $learningPaths[$data['id_kelas']] ?? null;
+            $data['learningPath'] = $learningPath !== null ? $learningPath : 'Unsorted';
+            $data['silabus'] = $syllabi[$data['id_kelas']] ?? collect();
 
             $result[] = $data;
         }
@@ -277,16 +310,48 @@ class ClassService
 
     private function getClassSyllabus(int $classId)
     {
-        return DB::table('syllabus')
-            ->select('id_syllabus', 'title as judul')
-            ->where('id_class', $classId)
+        return $this->getClassSyllabusBatch([$classId])[$classId] ?? collect();
+    }
+
+    /**
+     * @return array<int, \Illuminate\Support\Collection> syllabus list per class id
+     */
+    private function getClassSyllabusBatch(array $classIds): array
+    {
+        $result = [];
+        foreach ($classIds as $id) {
+            $result[$id] = collect();
+        }
+
+        $rows = DB::table('syllabus')
+            ->select('id_class', 'id_syllabus', 'title as judul')
+            ->whereIn('id_class', $classIds)
             ->whereNotNull('title')
             ->where('title', '!=', '')
             ->orderBy('order_number', 'asc')
+            ->orderBy('id_syllabus', 'asc')
             ->get();
+
+        foreach ($rows as $row) {
+            $classId = $row->id_class;
+            unset($row->id_class);
+            $result[$classId]->push($row);
+        }
+
+        return $result;
     }
 
     private function getClassReviewData(int $classId): array
+    {
+        return $this->getClassReviewDataBatch([$classId])[$classId];
+    }
+
+    /**
+     * Reviews + average rating for several classes in 2 queries (was 1 + 1 per review).
+     *
+     * @return array<int, array{rating: float|int, reviews: array}>
+     */
+    private function getClassReviewDataBatch(array $classIds): array
     {
         $reviews = DB::table('class_review')
             ->join('class_student', 'class_student.id_class_student', '=', 'class_review.id_class_student')
@@ -299,21 +364,27 @@ class ClassService
                 'class_review.created_at as time',
                 'class_review.created_at as date'
             )
-            ->where('id_class', $classId)
+            ->whereIn('id_class', $classIds)
+            // Explicit order (the old query had none): oldest review first.
+            ->orderBy('class_review.id_class_review', 'asc')
             ->get();
 
-        $totalRating = 0;
-        $formattedReviews = [];
+        $users = $reviews->isEmpty() ? collect() : DB::table('user')
+            ->select('id_user', 'name', 'avatar_original')
+            ->whereIn('id_user', $reviews->pluck('id_user')->filter()->unique()->values()->all())
+            ->get()
+            ->keyBy('id_user');
+
+        $grouped = [];
+        foreach ($classIds as $id) {
+            $grouped[$id] = ['total' => 0, 'reviews' => []];
+        }
 
         foreach ($reviews as $review) {
-            $user = DB::table('user')
-                ->select('name', 'avatar_original')
-                ->where('id_user', $review->id_user)
-                ->first();
+            $user = $users->get($review->id_user);
 
-            $totalRating += $review->star;
-
-            $formattedReviews[] = [
+            $grouped[$review->id_class]['total'] += $review->star;
+            $grouped[$review->id_class]['reviews'][] = [
                 'id_class_review' => $review->id_class_review,
                 'id_user' => $review->id_user,
                 'id_class' => $review->id_class,
@@ -328,15 +399,18 @@ class ClassService
             ];
         }
 
-        $reviewCount = count($reviews);
-        $averageRating = $reviewCount > 0 
-            ? (float) number_format($totalRating / $reviewCount, 2) 
-            : 0;
+        $result = [];
+        foreach ($grouped as $classId => $group) {
+            $reviewCount = count($group['reviews']);
+            $result[$classId] = [
+                'rating' => $reviewCount > 0
+                    ? (float) number_format($group['total'] / $reviewCount, 2)
+                    : 0,
+                'reviews' => $group['reviews'],
+            ];
+        }
 
-        return [
-            'rating' => $averageRating,
-            'reviews' => $formattedReviews
-        ];
+        return $result;
     }
 
     public function completeClass(int $classId, int $userId): array

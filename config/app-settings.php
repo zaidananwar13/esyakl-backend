@@ -142,4 +142,24 @@ return [
             'api_default' => ['attempts' => 60, 'decay_minutes' => 1],
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Performance Settings
+    |--------------------------------------------------------------------------
+    */
+    'performance' => [
+        // CheckApiToken records a user_log "activity" row (status=false) for every
+        // authenticated request. Only the newest activity row is ever read (today_spent),
+        // so one row per user per window is enough. 0 = record on every request (old behaviour).
+        'activity_log_throttle_seconds' => (int) env('ACTIVITY_LOG_THROTTLE_SECONDS', 60),
+
+        // Short-lived cache for public, non-critical landing page data (overview-1..5).
+        // The admin panel edits these tables directly, so changes show up after at most this long.
+        // 0 disables caching.
+        'public_cache_seconds' => (int) env('PUBLIC_CACHE_SECONDS', 120),
+
+        // Render the certificate PDF after the HTTP response of "class/complete" is sent.
+        'defer_certificate_pdf' => (bool) env('DEFER_CERTIFICATE_PDF', true),
+    ],
 ];

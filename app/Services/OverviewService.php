@@ -18,6 +18,30 @@ class OverviewService
 {
         public function getOverviewBySlide(int $slideNumber, string $lang = 'English'): mixed
     {
+        $ttl = (int) config('app-settings.performance.public_cache_seconds', 120);
+
+        if ($ttl > 0 && $slideNumber >= 1 && $slideNumber <= 5) {
+            // Public, non-critical landing data: short TTL instead of explicit invalidation,
+            // because the admin panel writes to the same tables directly (outside Laravel).
+            // Output only depends on whether $lang is 'English'.
+            $key = 'overview:' . $slideNumber . ':' . ($lang === 'English' ? 'en' : 'id');
+
+            try {
+                return \Illuminate\Support\Facades\Cache::remember(
+                    $key,
+                    $ttl,
+                    fn() => $this->buildOverview($slideNumber, $lang)
+                );
+            } catch (\Throwable $e) {
+                // Cache store unavailable: serve uncached.
+            }
+        }
+
+        return $this->buildOverview($slideNumber, $lang);
+    }
+
+        private function buildOverview(int $slideNumber, string $lang): mixed
+    {
         switch ($slideNumber) {
             case 1:
                 return $this->getOverviewOne($lang);
@@ -62,14 +86,11 @@ class OverviewService
             return (object)['error' => 'Overview not found'];
         }
 
-        $ratings = ClassReview::select("star")->get()->toArray();
+        // Aggregate in SQL instead of loading every review row.
+        $agg = ClassReview::toBase()->selectRaw('COUNT(*) AS total_count, COALESCE(SUM(star), 0) AS total_star')->first();
 
-        $totalRating = 0;
-        $reviewCount = count($ratings);
-
-        foreach ($ratings as $review) {
-            $totalRating += $review["star"];
-        }
+        $totalRating = (int) $agg->total_star;
+        $reviewCount = (int) $agg->total_count;
 
         $overview->rating = ($reviewCount > 0)
             ? number_format(($totalRating / $reviewCount), 1, ".", "") . "/5"
@@ -160,30 +181,32 @@ class OverviewService
             ->where('status', 'publish')
             ->get();
 
+        $classIds = $kelas->pluck('id_kelas')->all();
+
+        // One grouped query each instead of 1 count + 1 review list + 1 user per review per class.
+        // (Reviewer names were looked up before but never returned.)
+        $langkah = empty($classIds) ? collect() : Kategori_Silabus::selectRaw('id_class, COUNT(*) AS total')
+            ->whereIn('id_class', $classIds)
+            ->groupBy('id_class')
+            ->toBase()
+            ->pluck('total', 'id_class');
+
+        $ratingAgg = empty($classIds) ? collect() : DB::table('class_review')
+            ->join('class_student', 'class_student.id_class_student', '=', 'class_review.id_class_student')
+            ->selectRaw('class_student.id_class, COUNT(*) AS total_count, SUM(class_review.star) AS total_star')
+            ->whereIn('class_student.id_class', $classIds)
+            ->groupBy('class_student.id_class')
+            ->get()
+            ->keyBy('id_class');
+
         foreach ($kelas as $kel) {
             $kel->gambar = MediaHelper::getMediaUrl($kel->gambar);
             $kel->link = "/class?id=" . $kel->id_kelas;
-            $kel->langkah = Kategori_Silabus::where('id_class', $kel->id_kelas)->count();
+            $kel->langkah = (int) ($langkah[$kel->id_kelas] ?? 0);
 
-            $reviews = DB::table('class_review')
-                ->join('class_student', 'class_student.id_class_student', '=', 'class_review.id_class_student')
-                ->join('class', 'class.id_class', '=', 'class_student.id_class')
-                ->select('id_class_review', 'id_user', 'star', 'content')
-                ->where('class.id_class', $kel->id_kelas)
-                ->get();
-
-            foreach ($reviews as $review) {
-                $userName = DB::table('user')
-                    ->select('name')
-                    ->where('id_user', '=', $review->id_user)
-                    ->first();
-
-                $review->nama = $userName ? $userName->name : '';
-            }
-
-            $ratings = $reviews->pluck('star')->toArray();
-            $totalRating = array_sum($ratings);
-            $ratingCount = count($ratings);
+            $agg = $ratingAgg->get($kel->id_kelas);
+            $ratingCount = $agg ? (int) $agg->total_count : 0;
+            $totalRating = $agg ? (int) $agg->total_star : 0;
 
             $kel->rating = ($ratingCount > 0)
                 ? (float) number_format($totalRating / $ratingCount, 2)
@@ -214,6 +237,8 @@ class OverviewService
             ->join('class_student', 'class_student.id_class_student', '=', 'class_review.id_class_student')
             ->join('class', 'class.id_class', '=', 'class_student.id_class')
             ->select('id_class_review', 'id_user', 'star', 'content')
+            // Explicit order: "first" used to depend on the query plan (oldest review in practice).
+            ->orderBy('class_review.id_class_review', 'asc')
             ->first();
 
         $user = $review ? User::where('id_user', '=', $review->id_user)->first() : null;
@@ -260,7 +285,15 @@ class OverviewService
             ->join('class_student', 'class_student.id_class_student', '=', 'class_review.id_class_student')
             ->join('class', 'class.id_class', '=', 'class_student.id_class')
             ->select('id_class_review', 'id_user', 'star', 'content', 'class_review.created_at')
+            // Explicit order (oldest first); the old query had none, so the order depended on the plan.
+            ->orderBy('class_review.id_class_review', 'asc')
             ->get();
+
+        // All reviewers in one query (was one query per review).
+        $users = $reviews->isEmpty() ? collect() : User::select('id_user', 'name', 'avatar_original')
+            ->whereIn('id_user', $reviews->pluck('id_user')->filter()->unique()->values()->all())
+            ->get()
+            ->keyBy('id_user');
 
         foreach ($reviews as $review) {
             $date = Carbon::parse($review->created_at);
@@ -275,7 +308,7 @@ class OverviewService
             $review->rating = $review->star;
             unset($review->star);
 
-            $user = User::where('id_user', '=', $review->id_user)->first();
+            $user = $users->get($review->id_user);
             $review->name = $user ? $user->name : '';
             $review->img = $user ? $user->avatar_original : '';
         }

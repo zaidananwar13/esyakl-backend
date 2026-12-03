@@ -12,11 +12,13 @@ use Illuminate\Support\Facades\DB;
 
 class EventService
 {
-    public function getEventDetails(Event $event, ?int $userId = null): array
+    public function getEventDetails(Event $event, ?int $userId = null, ?array $context = null): array
     {
         $data = $event->toArray();
 
-        $hoster = User::where('id_user', $event->owner)->first();
+        $hoster = $context !== null
+            ? $context['hosters']->get($event->owner)
+            : User::where('id_user', $event->owner)->first();
         $data['hoster'] = $hoster ? $hoster->name : 'Unknown';
         $data['image'] = MediaHelper::getMediaUrl($event->image);
         $data['type'] = $event->status;
@@ -30,7 +32,9 @@ class EventService
         $data['end'] = DateHelper::formatDateTime($event->end);
 
         if ($userId) {
-            $data['user_status'] = $this->getUserEventStatus($event, $userId, $data['status']);
+            $data['user_status'] = $context !== null
+                ? $this->eventStatusLabel($context['joined']->has($event->id_event), $data['status'])
+                : $this->getUserEventStatus($event, $userId, $data['status']);
         }
 
         unset($data['id_bahasa']);
@@ -46,23 +50,61 @@ class EventService
             ->where('participant', $userId)
             ->first();
 
+        return $this->eventStatusLabel((bool) $participation, $eventStatus);
+    }
+
+    private function eventStatusLabel(bool $participated, string $eventStatus): string
+    {
         if ($eventStatus === 'End') {
-            return $participation ? 'Completed' : 'Unavailable';
+            return $participated ? 'Completed' : 'Unavailable';
         }
 
-        return $participation ? 'Taken' : 'Available';
+        return $participated ? 'Taken' : 'Available';
+    }
+
+    /**
+     * Hosters + the user's participations for a list of events (was 2 queries per event).
+     */
+    private function loadEventContext($events, ?int $userId): array
+    {
+        $hosters = User::whereIn('id_user', $events->pluck('owner')->filter()->unique()->values()->all())
+            ->get()
+            ->keyBy('id_user');
+
+        $joined = collect();
+        if ($userId) {
+            $joined = EventParticipant::whereIn('id_event', $events->pluck('id_event')->all())
+                ->where('participant', $userId)
+                ->toBase()
+                ->pluck('id_event')
+                ->flip();
+        }
+
+        return ['hosters' => $hosters, 'joined' => $joined];
+    }
+
+    private function formatEvents($events, ?int $userId): array
+    {
+        $result = [];
+
+        if ($events->isEmpty()) {
+            return $result;
+        }
+
+        $context = $this->loadEventContext($events, $userId);
+
+        foreach ($events as $event) {
+            $result[] = $this->getEventDetails($event, $userId, $context);
+        }
+
+        return $result;
     }
 
     public function getActiveEvents(?int $userId = null): array
     {
         $events = Event::where('end', '>=', Carbon::now()->format('U'))->get();
 
-        $result = [];
-        foreach ($events as $event) {
-            $result[] = $this->getEventDetails($event, $userId);
-        }
-
-        return $result;
+        return $this->formatEvents($events, $userId);
     }
 
     public function getUpcomingEvents(?int $userId = null): array
@@ -74,18 +116,19 @@ class EventService
             ->where('end', '>=', $today)
             ->get();
 
-        $result = [];
-        foreach ($events as $event) {
-            $result[] = $this->getEventDetails($event, $userId);
-        }
-
-        return $result;
+        return $this->formatEvents($events, $userId);
     }
 
     public function getUserEventHistory(int $userId): array
     {
         $participations = EventParticipant::where('participant', $userId)->get();
-        
+
+        // All referenced events in one query (was one per participation).
+        $events = $participations->isEmpty() ? collect() : Event::whereIn(
+            'id_event',
+            $participations->pluck('id_event')->filter()->unique()->values()->all()
+        )->get()->keyBy('id_event');
+
         $history = [];
         $now = Carbon::now()->format('Y-m-d H:i:s');
 
@@ -98,7 +141,7 @@ class EventService
                 continue;
             }
 
-            $event = Event::where('id_event', $participation->id_event)->first();
+            $event = $events->get($participation->id_event);
             if (!$event) {
                 continue;
             }

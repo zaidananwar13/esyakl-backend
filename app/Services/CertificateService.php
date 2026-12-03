@@ -116,18 +116,37 @@ class CertificateService
         $cert->updated_at = Carbon::now()->format('U');
         $cert->save();
 
-        $pdf = Pdf::loadView('pdf.cert', [
+        $viewData = [
             'template' => $template->template ?? null,
             'name' => $classStudent->name,
             'class' => $classStudent->title,
             'valid_until' => Carbon::now()->addYear(2)->format('d F, Y'),
             'no_cert' => $noCert,
             'img' => base64_encode(QrCode::format('svg')->errorCorrection('H')->generate("https://arabic-go.com/certificate/" . $noCert))
-        ]);
+        ];
 
-        $pdf->setPaper('A4', 'landscape');
-        $content = $pdf->download()->getOriginalContent();
-        Storage::put('public/files/user/' . $file, $content);
+        $render = function () use ($viewData, $file) {
+            $pdf = Pdf::loadView('pdf.cert', $viewData);
+            $pdf->setPaper('A4', 'landscape');
+            $content = $pdf->download()->getOriginalContent();
+            Storage::put('public/files/user/' . $file, $content);
+        };
+
+        // Rendering the PDF (DomPDF) takes seconds. On HTTP requests run it after the response
+        // has been sent (php-fpm fastcgi_finish_request), so "class/complete" answers quickly;
+        // the student is redirected to My Class and opens the certificate later.
+        // The certificate row (token + file URL) is saved above either way.
+        if (config('app-settings.performance.defer_certificate_pdf', true) && !app()->runningInConsole()) {
+            app()->terminating(function () use ($render) {
+                try {
+                    $render();
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('Deferred certificate PDF failed: ' . $e->getMessage());
+                }
+            });
+        } else {
+            $render();
+        }
 
         return true;
     }

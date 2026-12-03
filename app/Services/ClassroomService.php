@@ -98,18 +98,33 @@ class ClassroomService
         public function getClassTeachers(int $classId): array
     {
         $teachers = ClassLecture::where('id_class', $classId)->get();
+
+        if ($teachers->isEmpty()) {
+            return [];
+        }
+
+        // Batch-load the mentors and their average rating (was 2 queries per mentor).
+        $users = User::select('id_user', 'name as nama', 'avatar_original as foto', 'email', 'phone_number', 'social_media')
+            ->whereIn('id_user', $teachers->pluck('id_user')->filter()->unique()->values()->all())
+            ->get()
+            ->keyBy('id_user');
+
+        $ratings = LectureRating::selectRaw('id_lecture, AVG(rating) AS avg_rating')
+            ->whereIn('id_lecture', $teachers->pluck('id_class_lecture')->all())
+            ->groupBy('id_lecture')
+            ->toBase()
+            ->pluck('avg_rating', 'id_lecture');
+
         $result = [];
 
         foreach ($teachers as $teacher) {
-            $userData = User::select('name as nama', 'avatar_original as foto', 'email', 'phone_number', 'social_media')
-                ->where('id_user', $teacher->id_user)
-                ->first();
+            $userData = $users->get($teacher->id_user);
 
             if (!$userData) {
                 continue;
             }
 
-            $rating = round(LectureRating::where('id_lecture', $teacher->id_class_lecture)->avg('rating'), 1);
+            $rating = round($ratings[$teacher->id_class_lecture] ?? 0, 1);
 
             // Keep the class_lecture fields the Laravel 8 API returned (minus id_user):
             // the frontend rates a teacher with post_id = id_class_lecture.
@@ -149,14 +164,21 @@ class ClassroomService
             )
             ->where('quiz_student.id_class_student', $classStudent->id_class_student)
             ->where('class_student.id_class', $classId)
+            // Explicit order: the old query had none and relied on heap (insertion) order,
+            // which index-based plans no longer guarantee.
+            ->orderBy('quiz_student.id_quiz_student', 'ASC')
             ->get();
 
-        foreach ($quizHistories as $history) {
-            $syllabus = Syllabus::select('id_syllabus', 'title as judul')
-                ->where('id_syllabus', $history->id_syllabus)
-                ->first();
+        // One query for all syllabus titles (was one per history row).
+        $syllabusTitles = $quizHistories->isEmpty() ? collect() : Syllabus::whereIn(
+            'id_syllabus',
+            $quizHistories->pluck('id_syllabus')->filter()->unique()->values()->all()
+        )->toBase()->pluck('title', 'id_syllabus');
 
-            $history->quiz_title = $syllabus ? $syllabus->judul : '';
+        foreach ($quizHistories as $history) {
+            $history->quiz_title = $syllabusTitles->has($history->id_syllabus)
+                ? $syllabusTitles[$history->id_syllabus]
+                : '';
             $history->date = Carbon::parse($history->created_at)->format('d F Y');
             $history->score = number_format($history->grade, 1, '.', '');
             $history->status = $history->score >= $projectPassPoin ? 'Pass' : 'Not Pass';
@@ -265,23 +287,74 @@ class ClassroomService
             ->orderBy('order_number', 'ASC')
             ->get();
 
+        if ($syllabi->isEmpty()) {
+            return [];
+        }
+
+        $syllabusIds = $syllabi->pluck('id_syllabus')->all();
+
+        // Quizzes of every material in one query (was one query per material).
+        $quizzesBySyllabus = DB::table('quiz')
+            ->whereIn('id_syllabus', $syllabusIds)
+            ->get()
+            ->groupBy('id_syllabus');
+
+        // Every attempt of this student, loaded once (was re-loaded for every material,
+        // followed by one quiz lookup per attempt per material).
+        $attempts = DB::table('quiz_student')
+            ->where('id_class_student', $classStudent->id_class_student)
+            ->orderBy('created_at', 'ASC')
+            ->get();
+
+        $attemptQuizIds = $attempts->pluck('id_quiz')->filter()->unique()->values()->all();
+        $attemptQuizzes = empty($attemptQuizIds)
+            ? collect()
+            : DB::table('quiz')->whereIn('id_quiz', $attemptQuizIds)->get()->keyBy('id_quiz');
+
+        $syllabusLookup = array_flip($syllabusIds);
+        $relevantAttempts = $attempts->filter(function ($attempt) use ($attemptQuizzes, $syllabusLookup) {
+            $quiz = $attemptQuizzes->get($attempt->id_quiz);
+            return $quiz && isset($syllabusLookup[$quiz->id_syllabus]);
+        });
+
+        $review = $this->loadQuizReviewData(
+            $relevantAttempts->pluck('id_quiz')->unique()->values()->all(),
+            $relevantAttempts->pluck('id_quiz_student')->all()
+        );
+
         $result = [];
 
         foreach ($syllabi as $syllabus) {
-            $quizContainer = DB::table('quiz')
-                ->where('id_syllabus', $syllabus->id_syllabus)
-                ->get();
+            $quizHistories = [];
 
-            $quizHistories = $this->buildQuizHistoryForMaterial(
-                $classStudent->id_class_student,
-                $syllabus->id_syllabus,
-                $projectPassPoin
-            );
+            foreach ($relevantAttempts as $history) {
+                $quizInfo = $attemptQuizzes->get($history->id_quiz);
+
+                if ((int) $quizInfo->id_syllabus !== (int) $syllabus->id_syllabus) {
+                    continue;
+                }
+
+                $historyData = (object)[
+                    'id_quiz' => $quizInfo->id_quiz,
+                    'id_syllabus' => $quizInfo->id_syllabus,
+                    'id_quiz_student' => $history->id_quiz_student,
+                    'date' => Carbon::parse($history->created_at)->format('d F Y'),
+                    'score' => number_format($history->grade, 1, '.', ''),
+                    'status' => $history->grade >= $projectPassPoin ? 'Pass' : 'Not Pass',
+                ];
+
+                [$historyData->detail, $historyData->information] =
+                    $this->buildQuizReview($review, (int) $history->id_quiz, (int) $history->id_quiz_student);
+
+                unset($historyData->id_quiz);
+
+                $quizHistories[] = $historyData;
+            }
 
             $quizData = [
                 'title' => $syllabus->title,
                 'description' => '',
-                'quizzes' => $quizContainer,
+                'quizzes' => $quizzesBySyllabus->get($syllabus->id_syllabus, collect()),
                 'history' => $quizHistories,
             ];
 
@@ -291,107 +364,131 @@ class ClassroomService
         return $result;
     }
 
-        private function buildQuizHistoryForMaterial(int $classStudentId, int $syllabusId, int $projectPassPoin): array
+    /**
+     * Batch-load sections, questions, options and answers for the given quizzes/attempts.
+     * Row order inside each group matches the old per-row queries.
+     */
+    private function loadQuizReviewData(array $quizIds, array $quizStudentIds): array
     {
-        $quizHistories = DB::table('quiz_student')
-            ->where('id_class_student', $classStudentId)
-            ->orderBy('created_at', 'ASC')
-            ->get();
+        $data = ['sections' => collect(), 'questions' => collect(), 'options' => collect(), 'answers' => []];
 
-        $result = [];
-
-        foreach ($quizHistories as $history) {
-            $quizInfo = DB::table('quiz')
-                ->where('id_quiz', $history->id_quiz)
-                ->where('id_syllabus', $syllabusId)
-                ->first();
-
-            if (!$quizInfo) {
-                continue;
-            }
-
-            $historyData = (object)[
-                'id_quiz' => $quizInfo->id_quiz,
-                'id_syllabus' => $quizInfo->id_syllabus,
-                'id_quiz_student' => $history->id_quiz_student,
-                'date' => Carbon::parse($history->created_at)->format('d F Y'),
-                'score' => number_format($history->grade, 1, '.', ''),
-                'status' => $history->grade >= $projectPassPoin ? 'Pass' : 'Not Pass',
-            ];
-
-            $historyData->detail = $this->buildQuizDetail($history->id_quiz, $history->id_quiz_student);
-            $historyData->information = $this->calculateQuizInformation($history->id_quiz, $history->id_quiz_student);
-
-            unset($historyData->id_quiz);
-
-            $result[] = $historyData;
+        if (empty($quizIds)) {
+            return $data;
         }
 
-        return $result;
+        $sections = DB::table('quiz_section')
+            ->select('id_quiz_section', 'id_quiz', 'title', 'desc', 'image', 'video')
+            ->whereIn('id_quiz', $quizIds)
+            ->orderBy('id_quiz_section', 'ASC')
+            ->get();
+        $data['sections'] = $sections->groupBy('id_quiz');
+
+        $sectionIds = $sections->pluck('id_quiz_section')->all();
+        $questions = empty($sectionIds) ? collect() : DB::table('question')
+            ->select('id_question', 'id_quiz_section', 'question', 'type', 'text_answere')
+            ->whereIn('id_quiz_section', $sectionIds)
+            ->orderBy('id_question', 'ASC')
+            ->get();
+        $data['questions'] = $questions->groupBy('id_quiz_section');
+
+        $questionIds = $questions->pluck('id_question')->all();
+        $options = collect();
+        foreach (array_chunk($questionIds, 5000) as $chunk) {
+            $options = $options->concat(DB::table('option')
+                ->select('id_option', 'id_question', 'option', 'is_true')
+                ->whereIn('id_question', $chunk)
+                ->get());
+        }
+        $data['options'] = $options->groupBy('id_question');
+
+        // answers[id_quiz_student][id_option] = first matching row (same as ->first()).
+        foreach (array_chunk($quizStudentIds, 5000) as $chunk) {
+            $rows = DB::table('quiz_answer')
+                ->select('id_quiz_student', 'id_option', 'answer')
+                ->whereIn('id_quiz_student', $chunk)
+                ->get();
+            foreach ($rows as $row) {
+                if (!isset($data['answers'][$row->id_quiz_student][$row->id_option])) {
+                    $data['answers'][$row->id_quiz_student][$row->id_option] = $row;
+                }
+            }
+        }
+
+        return $data;
     }
 
-        private function buildQuizDetail(int $quizId, int $quizStudentId): array
+    /**
+     * Detail + information of one attempt in a single pass over preloaded data.
+     * Output is identical to the former buildQuizDetail() / calculateQuizInformation().
+     */
+    private function buildQuizReview(array $review, int $quizId, int $quizStudentId): array
     {
-        $sections = DB::table('quiz_section')
-            ->select('id_quiz_section', 'title', 'desc', 'image', 'video')
-            ->where('id_quiz', $quizId)
-            ->orderBy('id_quiz_section', 'ASC')
-            ->distinct()
-            ->get();
+        $answers = $review['answers'][$quizStudentId] ?? [];
+        $detail = [];
+        $totalQuestions = 0;
+        $correctAnswers = 0;
 
-        $result = [];
-
-        foreach ($sections as $section) {
-            $questions = DB::table('question')
-                ->select('id_question', 'question', 'type', 'text_answere')
-                ->where('id_quiz_section', $section->id_quiz_section)
-                ->orderBy('id_question', 'ASC')
-                ->get();
+        foreach ($review['sections']->get($quizId, collect()) as $section) {
+            $questions = $review['questions']->get($section->id_quiz_section, collect());
+            $totalQuestions += $questions->count();
 
             $questionDetails = [];
             $nomor = 1;
 
             foreach ($questions as $question) {
-                $answerData = $this->buildQuestionAnswer($question, $quizStudentId);
+                $options = $review['options']->get($question->id_question, collect());
+
                 $questionDetails[] = [
                     'nomor_soal' => $nomor++,
                     'soal' => $question->question,
-                    'answer' => $answerData,
+                    'answer' => $this->buildQuestionAnswer($question, $options, $answers),
                 ];
+
+                // Information counters (MC and short answer only, as before).
+                // NOTE: quiz_answer.id_option holds the question id for these types.
+                $userAnswer = $answers[$question->id_question] ?? null;
+                if ($question->type === 'multiple_choice') {
+                    foreach ($options as $option) {
+                        if ($option->is_true == 1 && $userAnswer
+                            && strtolower($option->option) === strtolower($userAnswer->answer)) {
+                            $correctAnswers++;
+                        }
+                    }
+                } elseif ($question->type === 'short_answer' && $userAnswer) {
+                    $givenAnswer = strtolower(explode('#', $userAnswer->answer)[1] ?? '');
+                    if ($givenAnswer === strtolower($question->text_answere)) {
+                        $correctAnswers++;
+                    }
+                }
             }
 
-            $result[] = [
+            $detail[] = [
                 'hint' => $section->title,
                 'questions' => $questionDetails,
             ];
         }
 
-        return $result;
+        return [$detail, [
+            'correct' => $correctAnswers,
+            'incorrect' => $totalQuestions - $correctAnswers,
+            'total_question' => $totalQuestions,
+        ]];
     }
 
-        private function buildQuestionAnswer(object $question, int $quizStudentId): array
+        private function buildQuestionAnswer(object $question, $options, array $answers): array
     {
         if ($question->type === 'multiple_choice') {
-            return $this->buildMultipleChoiceAnswer($question, $quizStudentId);
+            return $this->buildMultipleChoiceAnswer($question, $options, $answers);
         } elseif ($question->type === 'short_answer') {
-            return $this->buildShortAnswer($question, $quizStudentId);
+            return $this->buildShortAnswer($question, $answers);
         } else {
-            return $this->buildMatchAnswer($question, $quizStudentId);
+            return $this->buildMatchAnswer($options, $answers);
         }
     }
 
-        private function buildMultipleChoiceAnswer(object $question, int $quizStudentId): array
+        private function buildMultipleChoiceAnswer(object $question, $options, array $answers): array
     {
-        $options = DB::table('option')
-            ->select('option', 'is_true')
-            ->where('id_question', $question->id_question)
-            ->get();
-
-        $userAnswer = DB::table('quiz_answer')
-            ->select('answer')
-            ->where('id_quiz_student', $quizStudentId)
-            ->where('id_option', $question->id_question)
-            ->first();
+        $userAnswer = $answers[$question->id_question] ?? null;
 
         $result = [];
         foreach ($options as $option) {
@@ -409,37 +506,25 @@ class ClassroomService
         return $result;
     }
 
-        private function buildShortAnswer(object $question, int $quizStudentId): array
+        private function buildShortAnswer(object $question, array $answers): array
     {
-        $userAnswer = DB::table('quiz_answer')
-            ->select('answer')
-            ->where('id_quiz_student', $quizStudentId)
-            ->where('id_option', $question->id_question)
-            ->first();
+        $userAnswer = $answers[$question->id_question] ?? null;
 
         $correctAnswer = strtolower($question->text_answere);
         $givenAnswer = $userAnswer ? strtolower(explode('#', $userAnswer->answer)[1] ?? '') : '';
         $status = $correctAnswer === $givenAnswer ? 'correct' : 'incorrect';
 
+        // `?? ''`: an answer stored without "#" used to throw "Undefined array key 1" (HTTP 500).
         return [
-            [$question->question . ' => ' . ($userAnswer ? explode('#', $userAnswer->answer)[1] : ''), $status]
+            [$question->question . ' => ' . ($userAnswer ? (explode('#', $userAnswer->answer)[1] ?? '') : ''), $status]
         ];
     }
 
-        private function buildMatchAnswer(object $question, int $quizStudentId): array
+        private function buildMatchAnswer($options, array $answers): array
     {
-        $options = DB::table('option')
-            ->select('id_option', 'option', 'is_true')
-            ->where('id_question', $question->id_question)
-            ->get();
-
         $result = [];
         foreach ($options as $option) {
-            $userAnswer = DB::table('quiz_answer')
-                ->select('answer')
-                ->where('id_quiz_student', $quizStudentId)
-                ->where('id_option', $option->id_option)
-                ->first();
+            $userAnswer = $answers[$option->id_option] ?? null;
 
             $correctPair = explode('#', $option->option)[1] ?? '';
             $givenPair = $userAnswer ? (explode('#', $userAnswer->answer)[1] ?? '') : '';
@@ -449,62 +534,6 @@ class ClassroomService
         }
 
         return $result;
-    }
-
-        private function calculateQuizInformation(int $quizId, int $quizStudentId): array
-    {
-        $sections = DB::table('quiz_section')
-            ->where('id_quiz', $quizId)
-            ->get();
-
-        $totalQuestions = 0;
-        $correctAnswers = 0;
-
-        foreach ($sections as $section) {
-            $questions = DB::table('question')
-                ->where('id_quiz_section', $section->id_quiz_section)
-                ->get();
-
-            $totalQuestions += $questions->count();
-
-            foreach ($questions as $question) {
-                if ($question->type === 'multiple_choice') {
-                    $options = DB::table('option')
-                        ->where('id_question', $question->id_question)
-                        ->where('is_true', 1)
-                        ->get();
-
-                    foreach ($options as $option) {
-                        $userAnswer = DB::table('quiz_answer')
-                            ->where('id_quiz_student', $quizStudentId)
-                            ->where('id_option', $question->id_question)
-                            ->first();
-
-                        if ($userAnswer && strtolower($option->option) === strtolower($userAnswer->answer)) {
-                            $correctAnswers++;
-                        }
-                    }
-                } elseif ($question->type === 'short_answer') {
-                    $userAnswer = DB::table('quiz_answer')
-                        ->where('id_quiz_student', $quizStudentId)
-                        ->where('id_option', $question->id_question)
-                        ->first();
-
-                    if ($userAnswer) {
-                        $givenAnswer = strtolower(explode('#', $userAnswer->answer)[1] ?? '');
-                        if ($givenAnswer === strtolower($question->text_answere)) {
-                            $correctAnswers++;
-                        }
-                    }
-                }
-            }
-        }
-
-        return [
-            'correct' => $correctAnswers,
-            'incorrect' => $totalQuestions - $correctAnswers,
-            'total_question' => $totalQuestions,
-        ];
     }
 
         public function getProjectData(Kelas $class, ClassStudent $classStudent, string $token)

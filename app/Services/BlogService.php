@@ -17,8 +17,15 @@ class BlogService
         $blogs = Blog::all();
         $result = [];
 
+        if ($blogs->isEmpty()) {
+            return $result;
+        }
+
+        // Like counters for every blog in 1-2 queries (was 1-2 queries per blog).
+        $likeContext = $this->loadBlogLikes($blogs->pluck('id_blog')->all(), $userId);
+
         foreach ($blogs as $blog) {
-            $result[] = $this->formatBlog($blog, $userId);
+            $result[] = $this->formatBlog($blog, $userId, $likeContext);
         }
 
         return $result;
@@ -69,21 +76,36 @@ class BlogService
         return Blog::select('category')->distinct()->get()->toArray();
     }
 
-    private function formatBlog(Blog $blog, ?int $userId = null): array
+    private function loadBlogLikes(array $blogIds, ?int $userId): array
     {
-        $likesCount = LikePost::where('likeable', 'blog')
+        $counts = LikePost::selectRaw('id_likeable, COUNT(*) AS total')
+            ->where('likeable', 'blog')
             ->where('type', 'like')
-            ->where('id_likeable', $blog->id_blog)
-            ->count();
+            ->whereIn('id_likeable', $blogIds)
+            ->groupBy('id_likeable')
+            ->toBase()
+            ->pluck('total', 'id_likeable');
 
-        $liked = false;
+        $liked = collect();
         if ($userId) {
-            $liked = LikePost::where('id_likeable', $blog->id_blog)
+            $liked = LikePost::whereIn('id_likeable', $blogIds)
                 ->where('likeable', 'blog')
                 ->where('type', 'like')
                 ->where('owner', $userId)
-                ->exists();
+                ->toBase()
+                ->pluck('id_likeable')
+                ->flip();
         }
+
+        return ['counts' => $counts, 'liked' => $liked];
+    }
+
+    private function formatBlog(Blog $blog, ?int $userId = null, ?array $likeContext = null): array
+    {
+        $likeContext ??= $this->loadBlogLikes([$blog->id_blog], $userId);
+
+        $likesCount = (int) ($likeContext['counts'][$blog->id_blog] ?? 0);
+        $liked = $userId ? $likeContext['liked']->has($blog->id_blog) : false;
 
         // Keep every field the old (Laravel 8) API returned: the frontend may rely on
         // id_bahasa (language filter), status and owner.
@@ -109,9 +131,15 @@ class BlogService
             ->where('id_commented', $blogId)
             ->get();
 
+        // All commenters in one query (was one per comment).
+        $users = $comments->isEmpty() ? collect() : User::whereIn(
+            'id_user',
+            $comments->pluck('owner')->filter()->unique()->values()->all()
+        )->get()->keyBy('id_user');
+
         $result = [];
         foreach ($comments as $comment) {
-            $user = User::where('id_user', $comment->owner)->first();
+            $user = $users->get($comment->owner);
 
             $result[] = [
                 'user' => [
