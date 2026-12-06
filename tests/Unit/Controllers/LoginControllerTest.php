@@ -240,4 +240,28 @@ class LoginControllerTest extends TestCase
             $this->assertTrue(method_exists($this->controller, $method), "Method $method should exist");
         }
     }
+
+    #[Test]
+    public function register_email_returns_503_when_verification_mail_fails()
+    {
+        $this->mockService
+            ->shouldReceive('register')
+            ->once()
+            ->andReturn([
+                'success' => false,
+                'code' => 503,
+                'message' => 'Gagal mengirim email verifikasi. Mohon coba beberapa saat lagi atau hubungi admin.',
+            ]);
+
+        $request = Request::create('/api/register', 'POST', [
+            'name' => 'Test',
+            'email' => 'test@example.com',
+            'password' => 'Secret123!',
+            'repassword' => 'Secret123!',
+        ]);
+
+        $response = $this->controller->registerEmail($request);
+
+        $this->assertEquals(503, $response->getStatusCode());
+    }
 }

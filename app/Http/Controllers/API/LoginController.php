@@ -82,8 +82,12 @@ class LoginController extends Controller
         ]);
 
         if (!$result['success']) {
-            if ($result['code'] === 422) {
-                return $this->legacyResponse(self::API_NAME, ['code' => 422, 'status' => 422, 'message' => $result['message']], 422);
+            if (in_array($result['code'], [422, 503], true)) {
+                return $this->legacyResponse(self::API_NAME, [
+                    'code' => $result['code'],
+                    'status' => $result['code'],
+                    'message' => $result['message'],
+                ], $result['code']);
             }
             // Legacy contract: "email sudah ada" / "password ga sama" were HTTP 200 with code 200.
             return $this->legacyResponse(self::API_NAME, ['code' => 200, 'message' => $result['message']], 200);

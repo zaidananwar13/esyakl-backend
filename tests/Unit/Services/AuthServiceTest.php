@@ -4,7 +4,11 @@ namespace Tests\Unit\Services;
 
 use PHPUnit\Framework\Attributes\Test;
 
+use App\Mail\VerificationMail;
+use App\Models\User;
 use App\Services\AuthService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class AuthServiceTest extends TestCase
@@ -14,7 +18,14 @@ class AuthServiceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        DB::beginTransaction();
         $this->service = new AuthService();
+    }
+
+    protected function tearDown(): void
+    {
+        DB::rollBack();
+        parent::tearDown();
     }
 
     #[Test]
@@ -145,5 +156,51 @@ class AuthServiceTest extends TestCase
         foreach ($methods as $method) {
             $this->assertTrue(method_exists($this->service, $method), "Method $method should exist");
         }
+    }
+
+    #[Test]
+    public function register_requires_email_verification_and_sends_verification_mail()
+    {
+        Mail::fake();
+        DB::table('bahasa')->insertOrIgnore(['id_bahasa' => 1, 'bahasa' => 'Bahasa Indonesia']);
+
+        $email = 'verify_' . uniqid() . '@mail.test';
+        $result = $this->service->register([
+            'name' => 'Verify Test',
+            'email' => $email,
+            'password' => 'Secret123!',
+            'repassword' => 'Secret123!',
+        ]);
+
+        $this->assertTrue($result['success']);
+        $this->assertSame(200, $result['code']);
+        $this->assertNull($result['user']->email_verified_at);
+
+        Mail::assertSent(VerificationMail::class, function (VerificationMail $mail) use ($email) {
+            return $mail->hasTo($email);
+        });
+
+        $loginResult = $this->service->login($email, 'Secret123!');
+        $this->assertFalse($loginResult['success']);
+        $this->assertSame(403, $loginResult['code']);
+    }
+
+    #[Test]
+    public function register_rolls_back_user_when_verification_email_fails()
+    {
+        DB::table('bahasa')->insertOrIgnore(['id_bahasa' => 1, 'bahasa' => 'Bahasa Indonesia']);
+        Mail::shouldReceive('to')->once()->andThrow(new \RuntimeException('SMTP connection failed'));
+
+        $email = 'smtp_fail_' . uniqid() . '@mail.test';
+        $result = $this->service->register([
+            'name' => 'SMTP Fail',
+            'email' => $email,
+            'password' => 'Secret123!',
+            'repassword' => 'Secret123!',
+        ]);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame(503, $result['code']);
+        $this->assertNull(User::where('email', $email)->first());
     }
 }

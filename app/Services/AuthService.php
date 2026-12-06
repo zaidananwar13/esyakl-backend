@@ -6,6 +6,7 @@ use App\Helpers\DateHelper;
 use App\Mail\VerificationMail;
 use App\Models\EmailVerification;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -109,22 +110,43 @@ class AuthService
 
         $now = DateHelper::nowTimestamp();
 
-        $user = new User();
-        $user->name = $data['name'];
-        $user->email = $data['email'];
-        $user->api_token = $this->generateApiToken();
-        $user->avatar_original = 'user.png';
-        $user->password = bcrypt($data['password']);
-        $user->email_verified_at = $now;
-        $user->created_at = $now;
-        $user->updated_at = $now;
-        $user->save();
+        DB::beginTransaction();
 
         try {
-            $this->sendVerificationEmail($user);
+            $user = new User();
+            $user->name = $data['name'];
+            $user->email = $data['email'];
+            $user->api_token = $this->generateApiToken();
+            $user->avatar_original = 'user.png';
+            $user->password = bcrypt($data['password']);
+            $user->email_verified_at = null;
+            $user->created_at = $now;
+            $user->updated_at = $now;
+            $user->save();
+
+            $sent = $this->sendVerificationEmail($user);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Registration verification email failed to send: ' . $e->getMessage());
+            DB::rollBack();
+            Log::warning('Registration failed: ' . $e->getMessage());
+
+            return [
+                'success' => false,
+                'code' => 503,
+                'message' => 'Gagal mengirim email verifikasi. Mohon coba beberapa saat lagi atau hubungi admin.',
+            ];
         }
+
+        if (!$sent) {
+            DB::rollBack();
+
+            return [
+                'success' => false,
+                'code' => 503,
+                'message' => 'Gagal mengirim email verifikasi. Mohon coba beberapa saat lagi atau hubungi admin.',
+            ];
+        }
+
+        DB::commit();
 
         return [
             'success' => true,
@@ -144,7 +166,7 @@ class AuthService
         return hash('sha256', Str::random(60));
     }
 
-    public function sendVerificationEmail(User $user): void
+    public function sendVerificationEmail(User $user): bool
     {
         $token = $this->generateVerificationToken();
         $expiryMinutes = config('app-settings.verification.token_expiry_minutes', 10);
@@ -167,8 +189,12 @@ class AuthService
             ]))->from($fromAddress, $fromName);
 
             Mail::to($user->email)->send($mailable);
+
+            return true;
         } catch (\Throwable $e) {
             Log::warning('Registration verification email failed to send: ' . $e->getMessage());
+
+            return false;
         }
     }
 
