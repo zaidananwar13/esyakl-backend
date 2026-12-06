@@ -28,6 +28,7 @@ class VerificationMail extends Mailable
      */
     public function build()
     {
-        return $this->view('mail.verification-mail', $this->details);
+        return $this->subject('Verifikasi Akun Arabic-Go | Account Verification')
+            ->view('mail.verification-mail', $this->details);
     }
 }

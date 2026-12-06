@@ -177,6 +177,9 @@ class AuthServiceTest extends TestCase
         $this->assertNull($result['user']->email_verified_at);
 
         Mail::assertSent(VerificationMail::class, function (VerificationMail $mail) use ($email) {
+            $html = $mail->render();
+            $this->assertStringContainsString('alt="Arabic-Go"', $html);
+            $this->assertStringNotContainsString('stripocdn.email', $html);
             return $mail->hasTo($email);
         });
 
