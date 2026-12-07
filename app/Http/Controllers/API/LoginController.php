@@ -126,21 +126,40 @@ class LoginController extends Controller
 
     public function redirectToProvider()
     {
-        $url = url('/auth/callback');
+        $url = config('services.google.redirect') ?: url('/auth/callback');
 
         return Socialite::driver('google')
-            ->with(["redirect_uri" => $url])
-            ->stateless()->redirect();
+            ->redirectUrl($url)
+            ->stateless()
+            ->redirect();
     }
 
     public function handleProviderCallback(Request $request)
     {
-        $oauthUser = Socialite::driver('google')->stateless()->user();
+        $redirectUrl = $this->authService->getOAuthRedirectUrl();
+
+        if ($request->filled('error')) {
+            $signInUrl = rtrim(config('app-settings.frontend_url', 'https://arabic-go.com'), '/') . '/sign-in?oauth_error=cancelled';
+            return redirect()->away($signInUrl);
+        }
+
+        try {
+            $callbackUrl = config('services.google.redirect') ?: url('/auth/callback');
+            $oauthUser = Socialite::driver('google')
+                ->redirectUrl($callbackUrl)
+                ->stateless()
+                ->user();
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Google OAuth callback failed: ' . $e->getMessage());
+            $signInUrl = rtrim(config('app-settings.frontend_url', 'https://arabic-go.com'), '/') . '/sign-in?oauth_error=failed';
+            return redirect()->away($signInUrl);
+        }
 
         $result = $this->authService->handleOAuthLogin($oauthUser);
 
         if (!$result['success']) {
-            return redirect()->to('/login')->withErrors(['OAuth login failed']);
+            $signInUrl = rtrim(config('app-settings.frontend_url', 'https://arabic-go.com'), '/') . '/sign-in?oauth_error=failed';
+            return redirect()->away($signInUrl);
         }
 
         $user = $result['user'];
@@ -149,8 +168,6 @@ class LoginController extends Controller
 
         // auth()->attempt($user->toArray()) removed - see login() above.
         Help::setCookie('ssid', Hash::make($user->name));
-
-        $redirectUrl = $this->authService->getOAuthRedirectUrl();
 
         // Legacy flow (default): the current frontend reads the credentials from the query
         // string, exactly like the Laravel 8 version's auto-submitted GET form did.
