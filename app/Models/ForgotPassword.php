@@ -16,7 +16,6 @@ class ForgotPassword extends Model
     protected $fillable = [
         'id_user',
         'token',
-        'expired_at',
     ];
 
     protected $hidden = [

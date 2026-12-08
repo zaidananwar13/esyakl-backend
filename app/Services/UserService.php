@@ -642,49 +642,63 @@ class UserService
      */
     public function generateForgotPasswordMail(string $email): array
     {
-        $user = User::where('email', $email)->first();
-
-        if ($user === null) {
-            // SECURITY: Return generic message to prevent email enumeration
-            return [
-                'success' => true,
-                'code' => 200,
-                'message' => 'If this email exists, a password reset link will be sent.',
-                'data' => null
-            ];
-        }
-
-        // SECURITY FIX: Invalidate any existing reset tokens for this user
-        ForgotPassword::where('id_user', $user->id_user)->delete();
-
-        $token = hash('sha256', Str::random(60));
-        $expiryMinutes = config('app-settings.password_reset.expiry_minutes', 30);
-
-        $forgotPassword = new ForgotPassword();
-        $forgotPassword->token = $token;
-        $forgotPassword->id_user = $user->id_user;
-        $forgotPassword->expired_at = Carbon::now()->addMinutes($expiryMinutes)->format('U');
-        $forgotPassword->save();
-
-        $frontendUrl = config('app-settings.frontend_url', 'https://arabic-go.com');
-        $link = $frontendUrl . '/new-password?token=' . $token;
-
-        try {
-            Mail::to($user->email)->send(new \App\Mail\ForgotPassword([
-                'mailed' => $user->name,
-                'content' => "Please click the link below within $expiryMinutes minutes to reset your password",
-                'link' => $link,
-            ]));
-        } catch (\Throwable $e) {
-            Log::warning('Password reset email failed to send: ' . $e->getMessage());
-        }
-
-        return [
+        $genericResponse = [
             'success' => true,
             'code' => 200,
             'message' => 'If this email exists, a password reset link will be sent.',
             'data' => null
         ];
+
+        $email = trim($email);
+        $user = $email !== '' ? User::where('email', $email)->first() : null;
+
+        if ($user === null && $email !== '') {
+            // Only fall back to case-insensitive lookup when unambiguous (exact 1 match).
+            $matches = User::whereRaw('LOWER(email) = LOWER(?)', [$email])->limit(2)->get();
+            if ($matches->count() === 1) {
+                $user = $matches->first();
+            }
+        }
+
+        if ($user === null) {
+            // SECURITY: Return generic message to prevent email enumeration
+            return $genericResponse;
+        }
+
+        $token = hash('sha256', Str::random(60));
+        $expiryMinutes = config('app-settings.password_reset.expiry_minutes', 30);
+
+        try {
+            // SECURITY FIX: Invalidate any existing reset tokens for this user
+            ForgotPassword::where('id_user', $user->id_user)->delete();
+
+            $forgotPassword = new ForgotPassword();
+            $forgotPassword->token = $token;
+            $forgotPassword->id_user = $user->id_user;
+            $forgotPassword->save();
+        } catch (\Throwable $e) {
+            Log::error('Password reset token creation failed for user ' . $user->id_user . ': ' . $e->getMessage());
+            return $genericResponse;
+        }
+
+        $frontendUrl = config('app-settings.frontend_url', 'https://arabic-go.com');
+        $link = $frontendUrl . '/new-password?token=' . $token;
+        $emailAddress = (string) $user->email;
+        $name = (string) $user->name;
+
+        dispatch(function () use ($emailAddress, $name, $link, $expiryMinutes) {
+            try {
+                Mail::to($emailAddress)->send(new \App\Mail\ForgotPassword([
+                    'mailed' => $name,
+                    'content' => "Please click the link below within $expiryMinutes minutes to reset your password",
+                    'link' => $link,
+                ]));
+            } catch (\Throwable $e) {
+                Log::warning('Password reset email failed to send: ' . $e->getMessage());
+            }
+        })->afterResponse();
+
+        return $genericResponse;
     }
 
     /**
@@ -702,9 +716,10 @@ class UserService
             ];
         }
 
-        // SECURITY FIX: Check token with expiration
+        // SECURITY FIX: Check token with expiration derived from created_at
+        $expiryMinutes = config('app-settings.password_reset.expiry_minutes', 30);
         $verifier = ForgotPassword::where('token', $token)
-            ->where('expired_at', '>', Carbon::now()->format('U'))
+            ->where('created_at', '>', Carbon::now()->subMinutes($expiryMinutes)->getTimestamp())
             ->first();
 
         if ($verifier === null) {
@@ -724,12 +739,16 @@ class UserService
             ];
         }
 
-        $updated = User::where('id_user', $verifier->id_user)->update([
-            'password' => bcrypt($password),
-        ]);
+        $updated = DB::transaction(function () use ($verifier, $password) {
+            $affected = User::where('id_user', $verifier->id_user)->update([
+                'password' => bcrypt($password),
+            ]);
 
-        // SECURITY FIX: Delete token after successful use
-        $verifier->delete();
+            // SECURITY FIX: Delete token after successful use
+            $verifier->delete();
+
+            return $affected;
+        });
 
         if ($updated) {
             return [

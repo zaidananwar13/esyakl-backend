@@ -176,7 +176,21 @@ class ProfileController extends Controller
 
     public function generateForgotMail(Request $request)
     {
-        $result = $this->userService->generateForgotPasswordMail($request->input('email'));
+        $email = $request->input('email');
+        if (!is_string($email)) {
+            return $this->validationErrorResponse(self::API_NAME, ['The email field must be a valid email address.']);
+        }
+
+        $email = trim($email);
+        $validator = Validator::make(['email' => $email], [
+            'email' => 'required|string|email',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->validationErrorResponse(self::API_NAME, $validator->errors()->all());
+        }
+
+        $result = $this->userService->generateForgotPasswordMail($email);
 
         if (!$result['success']) {
             return $this->notFoundResponse(self::API_NAME, $result['message']);
@@ -187,9 +201,17 @@ class ProfileController extends Controller
 
     public function newPassword(Request $request, $token)
     {
-        $result = $this->userService->setNewPassword($token, $request->input('password'));
+        $password = $request->input('password');
+        if (!is_string($password) || $password === '') {
+            return $this->errorResponse(self::API_NAME, 'The password field is required.', 422);
+        }
+
+        $result = $this->userService->setNewPassword($token, $password);
 
         if (!$result['success']) {
+            if (($result['code'] ?? null) === 422) {
+                return $this->errorResponse(self::API_NAME, $result['message'], 422);
+            }
             return $this->unauthorizedResponse(self::API_NAME, $result['message']);
         }
 
