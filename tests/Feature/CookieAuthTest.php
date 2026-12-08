@@ -369,6 +369,31 @@ class CookieAuthTest extends TestCase
     }
 
     #[Test]
+    public function cors_preflight_caches_max_age_for_allowed_origin_and_rejects_disallowed_origin(): void
+    {
+        $allowedPreflight = $this->withServerVariables($this->nextIp())
+            ->options('/blog/' . $this->blogId, [], [
+                'Origin' => 'https://arabic-go.com',
+                'Access-Control-Request-Method' => 'GET',
+                'Access-Control-Request-Headers' => 'x-auth-mode',
+            ]);
+
+        $allowedPreflight->assertStatus(204);
+        $this->assertSame('7200', $allowedPreflight->headers->get('Access-Control-Max-Age'));
+        $this->assertSame('https://arabic-go.com', $allowedPreflight->headers->get('Access-Control-Allow-Origin'));
+        $this->assertSame('true', $allowedPreflight->headers->get('Access-Control-Allow-Credentials'));
+
+        $evilPreflight = $this->withServerVariables($this->nextIp())
+            ->options('/blog/' . $this->blogId, [], [
+                'Origin' => 'https://evil.example',
+                'Access-Control-Request-Method' => 'GET',
+                'Access-Control-Request-Headers' => 'x-auth-mode',
+            ]);
+
+        $this->assertNull($evilPreflight->headers->get('Access-Control-Allow-Origin'));
+    }
+
+    #[Test]
     public function public_route_sees_cookie_user_even_with_sentinel_or_no_query_token(): void
     {
         // Without cookie: is_commented is false.
