@@ -242,26 +242,26 @@ class LoginControllerTest extends TestCase
     }
 
     #[Test]
-    public function register_email_returns_503_when_verification_mail_fails()
+    public function register_email_returns_422_on_validation_error()
     {
         $this->mockService
             ->shouldReceive('register')
             ->once()
             ->andReturn([
                 'success' => false,
-                'code' => 503,
-                'message' => 'Gagal mengirim email verifikasi. Mohon coba beberapa saat lagi atau hubungi admin.',
+                'code' => 422,
+                'message' => 'Invalid Input. Please check password length!',
             ]);
 
         $request = Request::create('/api/register', 'POST', [
             'name' => 'Test',
             'email' => 'test@example.com',
-            'password' => 'Secret123!',
-            'repassword' => 'Secret123!',
+            'password' => '123',
+            'repassword' => '123',
         ]);
 
         $response = $this->controller->registerEmail($request);
 
-        $this->assertEquals(503, $response->getStatusCode());
+        $this->assertEquals(422, $response->getStatusCode());
     }
 }

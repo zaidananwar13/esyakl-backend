@@ -41,39 +41,6 @@ class UserService
     }
 
     /**
-     * Register new user
-     */
-    public function registerUser(string $email, string $password): array
-    {
-        $existingUser = User::where('email', $email)->first();
-
-        if ($existingUser) {
-            return [
-                'success' => false,
-                'code' => 409,
-                'message' => 'Email sudah terdaftar'
-            ];
-        }
-
-        $name = explode('@', $email)[0];
-
-        $user = new User();
-        $user->name = $name;
-        $user->email = $email;
-        $user->google_id = "default";
-        $user->password = bcrypt($password);
-        $user->api_token = hash('sha256', Str::random(60));
-        $user->email_verified_at = time();
-        $user->save();
-
-        return [
-            'success' => true,
-            'code' => 200,
-            'message' => 'Kamu berhasil Register'
-        ];
-    }
-
-    /**
      * Get user profile with classes, projects, and progress
      */
     public function getProfile(string $token): array

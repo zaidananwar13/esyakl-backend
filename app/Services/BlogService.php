@@ -8,10 +8,17 @@ use App\Models\BlogLike;
 use App\Models\Comment;
 use App\Models\LikePost;
 use App\Models\User;
+use App\Services\Security\UserHtmlSanitizer;
 use Illuminate\Support\Carbon;
 
 class BlogService
 {
+    private UserHtmlSanitizer $sanitizer;
+
+    public function __construct(?UserHtmlSanitizer $sanitizer = null)
+    {
+        $this->sanitizer = $sanitizer ?? new UserHtmlSanitizer();
+    }
     public function getAllBlogs(?int $userId = null): array
     {
         $blogs = Blog::all();
@@ -149,7 +156,7 @@ class BlogService
                 ],
                 'id_comment' => $comment->id,
                 'is_commented' => $userId ? ($user->id_user == $userId) : false,
-                'content' => $comment->content,
+                'content' => $this->sanitizer->sanitize($comment->content),
             ];
         }
 

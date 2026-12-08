@@ -8,6 +8,6 @@ class EncryptCookies extends Middleware
 {
     protected $except = [
         'ckCsrfToken',
-        //
+        'ag_token',
     ];
 }

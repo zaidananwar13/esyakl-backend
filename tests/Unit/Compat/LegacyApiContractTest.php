@@ -99,15 +99,15 @@ class LegacyApiContractTest extends TestCase
     }
 
     #[Test]
-    public function register_duplicate_email_is_http_200_like_before()
+    public function register_password_mismatch_is_http_200_like_before()
     {
         $auth = Mockery::mock(AuthService::class);
-        $auth->shouldReceive('register')->once()->andReturn(['success' => false, 'code' => 409, 'message' => 'email sudah ada']);
+        $auth->shouldReceive('register')->once()->andReturn(['success' => false, 'code' => 200, 'message' => 'password ga sama']);
 
         $response = (new LoginController($auth))->registerEmail(Request::create('/register', 'POST', []));
 
         $this->assertSame(200, $response->getStatusCode());
-        $this->assertSame(['code' => 200, 'message' => 'email sudah ada'], array_intersect_key($this->body($response), ['code' => 1, 'message' => 1]));
+        $this->assertSame(['code' => 200, 'message' => 'password ga sama'], array_intersect_key($this->body($response), ['code' => 1, 'message' => 1]));
     }
 
     #[Test]

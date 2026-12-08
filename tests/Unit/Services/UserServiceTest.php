@@ -33,40 +33,6 @@ class UserServiceTest extends TestCase
     }
 
     // ============================================================
-    // registerUser() Tests
-    // ============================================================
-
-    #[Test]
-    public function register_user_method_has_correct_signature()
-    {
-        $service = new UserService();
-        
-        $reflection = new \ReflectionMethod($service, 'registerUser');
-        $parameters = $reflection->getParameters();
-        
-        $this->assertEquals('email', $parameters[0]->getName());
-        $this->assertEquals('password', $parameters[1]->getName());
-        $this->assertEquals('array', $reflection->getReturnType()->getName());
-    }
-
-    #[Test]
-    public function register_user_extracts_name_from_email_correctly()
-    {
-        // Test the name extraction logic
-        $emails = [
-            'johndoe@example.com' => 'johndoe',
-            'jane.smith@test.org' => 'jane.smith',
-            'user123@mail.co' => 'user123',
-            'test@test.com' => 'test',
-        ];
-        
-        foreach ($emails as $email => $expectedName) {
-            $extractedName = explode('@', $email)[0];
-            $this->assertEquals($expectedName, $extractedName);
-        }
-    }
-
-    // ============================================================
     // getProfile() Tests
     // ============================================================
 
@@ -351,7 +317,6 @@ class UserServiceTest extends TestCase
         
         $methods = [
             'getAllUsers',
-            'registerUser',
             'getProfile',
             'getMentors',
             'getUserProfile',
@@ -403,7 +368,7 @@ class UserServiceTest extends TestCase
         );
         
         // Should have all expected public methods
-        $expectedCount = 11; // getAllUsers, registerUser, getProfile, getMentors, getUserProfile, updateUserProfile, updatePassword, updateCourseStatus, generateForgotPasswordMail, setNewPassword, getProgress
+        $expectedCount = 10; // getAllUsers, getProfile, getMentors, getUserProfile, updateUserProfile, updatePassword, updateCourseStatus, generateForgotPasswordMail, setNewPassword, getProgress
         $this->assertGreaterThanOrEqual($expectedCount, count($publicMethods));
     }
 

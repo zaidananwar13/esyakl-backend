@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Helpers\DateHelper;
+use App\Mail\RegistrationAttemptNoticeMail;
 use App\Mail\VerificationMail;
 use App\Models\EmailVerification;
 use App\Models\User;
@@ -84,76 +85,97 @@ class AuthService
 
     public function register(array $data): array
     {
-        if (User::where('email', $data['email'])->exists()) {
-            return [
-                'success' => false,
-                'code' => 200,
-                'message' => 'email sudah ada'
-            ];
-        }
+        $name = $data['name'] ?? null;
+        $rawEmail = $data['email'] ?? null;
+        $password = $data['password'] ?? null;
+        $repassword = $data['repassword'] ?? null;
 
-        if ($data['password'] !== $data['repassword']) {
-            return [
-                'success' => false,
-                'code' => 200,
-                'message' => 'password ga sama'
-            ];
-        }
-
-        if (strlen($data['password']) < 6) {
+        if (!is_string($rawEmail) || trim($rawEmail) === '' || !filter_var(trim($rawEmail), FILTER_VALIDATE_EMAIL)) {
             return [
                 'success' => false,
                 'code' => 422,
-                'message' => 'Invalid Input. Please check password length!'
+                'message' => 'Invalid Input. Please check email format!',
             ];
+        }
+
+        if (!is_string($name) || trim($name) === '') {
+            return [
+                'success' => false,
+                'code' => 422,
+                'message' => 'Invalid Input. Please check name!',
+            ];
+        }
+
+        if (!is_string($password) || !is_string($repassword)) {
+            return [
+                'success' => false,
+                'code' => 422,
+                'message' => 'Invalid Input. Please check password length!',
+            ];
+        }
+
+        if ($password !== $repassword) {
+            return [
+                'success' => false,
+                'code' => 200,
+                'message' => 'password ga sama',
+            ];
+        }
+
+        if (strlen($password) < 6) {
+            return [
+                'success' => false,
+                'code' => 422,
+                'message' => 'Invalid Input. Please check password length!',
+            ];
+        }
+
+        $email = trim($rawEmail);
+        $name = trim($name);
+
+        // Exact match first; case-insensitive fallback only when unambiguous (1 match).
+        $existingUser = User::where('email', $email)->first();
+        if ($existingUser === null) {
+            $matches = User::whereRaw('LOWER(email) = LOWER(?)', [$email])->limit(2)->get();
+            if ($matches->count() === 1) {
+                $existingUser = $matches->first();
+            } elseif ($matches->count() > 1) {
+                return $this->registerSuccessResponse();
+            }
+        }
+
+        if ($existingUser !== null) {
+            if ($existingUser->email_verified_at !== null) {
+                $this->dispatchRegistrationAttemptNotice($existingUser);
+            } else {
+                $mailData = $this->createVerificationMailData($existingUser, true);
+                $this->dispatchVerificationMail($mailData);
+            }
+
+            return $this->registerSuccessResponse();
         }
 
         $now = DateHelper::nowTimestamp();
 
-        DB::beginTransaction();
-
-        try {
+        $user = DB::transaction(function () use ($name, $email, $password, $now) {
             $user = new User();
-            $user->name = $data['name'];
-            $user->email = $data['email'];
+            $user->name = $name;
+            $user->email = $email;
             $user->api_token = $this->generateApiToken();
             $user->avatar_original = 'user.png';
-            $user->password = bcrypt($data['password']);
+            $user->password = bcrypt($password);
             $user->email_verified_at = null;
             $user->created_at = $now;
             $user->updated_at = $now;
             $user->save();
 
-            $sent = $this->sendVerificationEmail($user);
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            Log::warning('Registration failed: ' . $e->getMessage());
+            return $user;
+        });
 
-            return [
-                'success' => false,
-                'code' => 503,
-                'message' => 'Gagal mengirim email verifikasi. Mohon coba beberapa saat lagi atau hubungi admin.',
-            ];
-        }
+        $mailData = $this->createVerificationMailData($user);
+        $this->dispatchVerificationMail($mailData);
 
-        if (!$sent) {
-            DB::rollBack();
-
-            return [
-                'success' => false,
-                'code' => 503,
-                'message' => 'Gagal mengirim email verifikasi. Mohon coba beberapa saat lagi atau hubungi admin.',
-            ];
-        }
-
-        DB::commit();
-
-        return [
-            'success' => true,
-            'code' => 200,
-            'message' => 'check your email :)',
-            'user' => $user
-        ];
+        return $this->registerSuccessResponse($user);
     }
 
     public function generateApiToken(): string
@@ -168,8 +190,47 @@ class AuthService
 
     public function sendVerificationEmail(User $user): bool
     {
+        $mailData = $this->createVerificationMailData($user);
+
+        return $this->sendVerificationMailNow(
+            $mailData['email'],
+            $mailData['name'],
+            $mailData['link'],
+            $mailData['expiryMinutes'],
+            $mailData['fromAddress'],
+            $mailData['fromName']
+        );
+    }
+
+    public function resendVerificationEmail(User $user): void
+    {
+        EmailVerification::where('id_user', $user->id_user)->delete();
+        $this->sendVerificationEmail($user);
+    }
+
+    private function registerSuccessResponse(?User $user = null): array
+    {
+        $response = [
+            'success' => true,
+            'code' => 200,
+            'message' => 'check your email :)',
+        ];
+
+        if ($user !== null) {
+            $response['user'] = $user;
+        }
+
+        return $response;
+    }
+
+    private function createVerificationMailData(User $user, bool $invalidateExisting = false): array
+    {
+        if ($invalidateExisting) {
+            EmailVerification::where('id_user', $user->id_user)->delete();
+        }
+
         $token = $this->generateVerificationToken();
-        $expiryMinutes = config('app-settings.verification.token_expiry_minutes', 10);
+        $expiryMinutes = (int) config('app-settings.verification.token_expiry_minutes', 10);
 
         EmailVerification::create([
             'id_user' => $user->id_user,
@@ -178,17 +239,46 @@ class AuthService
             'expired_at' => DateHelper::nowTimestamp() + ($expiryMinutes * 60),
         ]);
 
-        try {
-            $fromAddress = config('mail.from.address') ?: 'noreply@arabic-go.com';
-            $fromName = config('mail.from.name') ?: config('app.name', 'E-Syakl');
+        return [
+            'email' => (string) $user->email,
+            'name' => (string) $user->name,
+            'link' => URL::to('/web/mail-verify/' . $token),
+            'expiryMinutes' => $expiryMinutes,
+            'fromAddress' => (string) (config('mail.from.address') ?: 'noreply@arabic-go.com'),
+            'fromName' => (string) (config('mail.from.name') ?: config('app.name', 'E-Syakl')),
+        ];
+    }
 
+    private function dispatchVerificationMail(array $mailData): void
+    {
+        $emailAddress = (string) $mailData['email'];
+        $name = (string) $mailData['name'];
+        $link = (string) $mailData['link'];
+        $expiryMinutes = (int) $mailData['expiryMinutes'];
+        $fromAddress = (string) $mailData['fromAddress'];
+        $fromName = (string) $mailData['fromName'];
+
+        dispatch(function () use ($emailAddress, $name, $link, $expiryMinutes, $fromAddress, $fromName) {
+            $this->sendVerificationMailNow($emailAddress, $name, $link, $expiryMinutes, $fromAddress, $fromName);
+        })->afterResponse();
+    }
+
+    private function sendVerificationMailNow(
+        string $emailAddress,
+        string $name,
+        string $link,
+        int $expiryMinutes,
+        string $fromAddress,
+        string $fromName
+    ): bool {
+        try {
             $mailable = (new VerificationMail([
-                'mailed' => $user->name,
+                'mailed' => $name,
                 'content' => "Please click the link below before $expiryMinutes minutes passed",
-                'link' => URL::to('/web/mail-verify/' . $token),
+                'link' => $link,
             ]))->from($fromAddress, $fromName);
 
-            Mail::to($user->email)->send($mailable);
+            Mail::to($emailAddress)->send($mailable);
 
             return true;
         } catch (\Throwable $e) {
@@ -198,10 +288,26 @@ class AuthService
         }
     }
 
-    public function resendVerificationEmail(User $user): void
+    private function dispatchRegistrationAttemptNotice(User $user): void
     {
-        EmailVerification::where('id_user', $user->id_user)->delete();
-        $this->sendVerificationEmail($user);
+        $emailAddress = (string) $user->email;
+        $name = (string) $user->name;
+        $signInUrl = rtrim((string) config('app-settings.frontend_url', 'https://arabic-go.com'), '/') . '/sign-in';
+        $fromAddress = (string) (config('mail.from.address') ?: 'noreply@arabic-go.com');
+        $fromName = (string) (config('mail.from.name') ?: config('app.name', 'E-Syakl'));
+
+        dispatch(function () use ($emailAddress, $name, $signInUrl, $fromAddress, $fromName) {
+            try {
+                $mailable = (new RegistrationAttemptNoticeMail([
+                    'mailed' => $name,
+                    'signInUrl' => $signInUrl,
+                ]))->from($fromAddress, $fromName);
+
+                Mail::to($emailAddress)->send($mailable);
+            } catch (\Throwable $e) {
+                Log::warning('Registration attempt notice email failed to send: ' . $e->getMessage());
+            }
+        })->afterResponse();
     }
 
     public function verifyEmail(string $token): array

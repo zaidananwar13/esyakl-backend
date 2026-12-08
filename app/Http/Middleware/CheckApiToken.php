@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Helper;
 use App\Models\User;
+use App\Services\Security\AuthCookieService;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -55,7 +56,7 @@ class CheckApiToken
     }
 
     /**
-     * Extract token from request (Bearer header preferred, then input)
+     * Extract token from request (Bearer header preferred, then ag_token cookie, then input)
      */
     private function extractToken(Request $request): ?string
     {
@@ -63,6 +64,12 @@ class CheckApiToken
         $bearerToken = $request->bearerToken();
         if (!empty($bearerToken)) {
             return trim($bearerToken);
+        }
+
+        // Next, try the httpOnly ag_token cookie
+        $cookieToken = AuthCookieService::extractValidCookieToken($request);
+        if ($cookieToken !== null) {
+            return $cookieToken;
         }
 
         // Fallback to request input for backward compatibility
@@ -79,7 +86,7 @@ class CheckApiToken
      */
     private function isValidTokenFormat(string $token): bool
     {
-        return preg_match('/^[a-f0-9]{64}$/i', $token) === 1;
+        return AuthCookieService::isValidTokenFormat($token);
     }
 
     /**

@@ -176,6 +176,9 @@ class AuthServiceTest extends TestCase
         $this->assertSame(200, $result['code']);
         $this->assertNull($result['user']->email_verified_at);
 
+        // Verification mail is dispatched afterResponse(); terminate app to flush in unit test.
+        $this->app->terminate();
+
         Mail::assertSent(VerificationMail::class, function (VerificationMail $mail) use ($email) {
             $html = $mail->render();
             $this->assertStringContainsString('alt="Arabic-Go"', $html);
@@ -189,7 +192,7 @@ class AuthServiceTest extends TestCase
     }
 
     #[Test]
-    public function register_rolls_back_user_when_verification_email_fails()
+    public function register_keeps_user_and_returns_200_when_verification_email_fails()
     {
         DB::table('bahasa')->insertOrIgnore(['id_bahasa' => 1, 'bahasa' => 'Bahasa Indonesia']);
         Mail::shouldReceive('to')->once()->andThrow(new \RuntimeException('SMTP connection failed'));
@@ -202,8 +205,12 @@ class AuthServiceTest extends TestCase
             'repassword' => 'Secret123!',
         ]);
 
-        $this->assertFalse($result['success']);
-        $this->assertSame(503, $result['code']);
-        $this->assertNull(User::where('email', $email)->first());
+        $this->assertTrue($result['success']);
+        $this->assertSame(200, $result['code']);
+        $this->assertSame('check your email :)', $result['message']);
+
+        // Flush afterResponse() callback; SMTP exception is logged and does not delete the account.
+        $this->app->terminate();
+        $this->assertNotNull(User::where('email', $email)->first());
     }
 }

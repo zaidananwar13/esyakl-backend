@@ -20,6 +20,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Trusted Hosts
+    |--------------------------------------------------------------------------
+    | Comma-separated regex patterns for TrustHosts middleware.
+    */
+    'trusted_hosts' => array_values(array_filter(
+        array_map('trim', explode(',', (string) (env('TRUSTED_HOSTS') ?: '^api\.arabic-go\.com$'))),
+        static fn (string $pattern): bool => $pattern !== ''
+    )),
+
+    /*
+    |--------------------------------------------------------------------------
     | Google OAuth redirect mode
     |--------------------------------------------------------------------------
     | true  (default): legacy flow the current frontend understands. The callback
@@ -60,6 +71,16 @@ return [
     */
     'verification' => [
         'token_expiry_minutes' => env('VERIFICATION_TOKEN_EXPIRY', 10),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Auth Cookie Settings
+    |--------------------------------------------------------------------------
+    */
+    'auth_cookie' => [
+        'secure' => filter_var(env('AUTH_COOKIE_SECURE', true), FILTER_VALIDATE_BOOL),
+        'minutes' => (int) env('AUTH_COOKIE_MINUTES', 43200),
     ],
 
     /*

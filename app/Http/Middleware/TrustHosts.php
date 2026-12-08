@@ -8,8 +8,6 @@ class TrustHosts extends Middleware
 {
     public function hosts()
     {
-        return [
-            $this->allSubdomainsOfApplicationUrl(),
-        ];
+        return config('app-settings.trusted_hosts', ['^api\.arabic-go\.com$']);
     }
 }

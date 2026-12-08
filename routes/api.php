@@ -61,12 +61,6 @@ Route::get('kelas/{id}', [KelasController::class, 'index']);
 Route::get('migrasi', [MigrasiController::class, 'index']);
 Route::get('migrasi/{mode}', [MigrasiController::class, 'index']);
 
-Route::get('register', [UserController::class, 'register']);
-Route::post('registerPost', [UserController::class, 'registerPost']);
-
-Route::get('user-register', [UserController::class, 'register']);
-Route::post('user-registerPost', [UserController::class, 'registerPost']);
-
 Route::post('kelas/filter', [KelasController::class, 'filter']);
 Route::post('kelas/filter/{keywords}', [KelasController::class, 'filter']);
 
@@ -86,6 +80,8 @@ Route::get('event/{id}', [EventController::class, 'index']);
 
 Route::post('register', [LoginController::class, 'registerEmail'])->middleware('throttle:registration');
 Route::post('login', [LoginController::class, 'login'])->middleware('throttle:login');
+Route::post('auth/session', [LoginController::class, 'establishSession'])->middleware('throttle:auth-session');
+Route::post('logout', [LoginController::class, 'logout']);
 
 Route::get('/mentor', [UserController::class, 'getMentor']);
 Route::get('/faq', [OverviewController::class, 'faq']);
@@ -186,12 +182,6 @@ Route::prefix("v2")->group(function () {
     Route::get('migrasi', [MigrasiController::class, 'index']);
     Route::get('migrasi/{mode}', [MigrasiController::class, 'index']);
 
-    Route::get('register', [UserController::class, 'register']);
-    Route::post('registerPost', [UserController::class, 'registerPost']);
-
-    Route::get('user-register', [UserController::class, 'register']);
-    Route::post('user-registerPost', [UserController::class, 'registerPost']);
-
     Route::get('learningpath', [LearningPathController::class, 'index']);
     Route::get('learningpath/{id}', [LearningPathController::class, 'index']);
 
@@ -205,6 +195,8 @@ Route::prefix("v2")->group(function () {
 
     Route::post('register', [LoginController::class, 'registerEmail'])->middleware('throttle:registration');
     Route::post('login', [LoginController::class, 'login'])->middleware('throttle:login');
+    Route::post('auth/session', [LoginController::class, 'establishSession'])->middleware('throttle:auth-session');
+    Route::post('logout', [LoginController::class, 'logout']);
 
     Route::get('/mentor', [UserController::class, 'getMentor']);
     Route::get('/faq', [OverviewController::class, 'faq']);

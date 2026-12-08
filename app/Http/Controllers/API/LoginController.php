@@ -6,6 +6,7 @@ use App\Helper as Help;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\AuthService;
+use App\Services\Security\AuthCookieService;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -63,8 +64,15 @@ class LoginController extends Controller
         Help::setCookie('ssid', Hash::make($user->name));
         Help::updateUserLog(true, $user->id_user);
 
+        $realToken = $result['data']['api_token'];
+        $responseData = $result['data'];
+        if (AuthCookieService::isCookieMode($request)) {
+            $responseData['api_token'] = AuthCookieService::SENTINEL;
+        }
+
         // api_token/name/email/img also at the top level: the current frontend reads them there.
-        return $this->legacySuccessResponse(self::API_NAME, $result['data'], 'Login successful');
+        return $this->legacySuccessResponse(self::API_NAME, $responseData, 'Login successful')
+            ->withCookie(AuthCookieService::makeCookie($realToken));
     }
 
     public function regis()
@@ -82,14 +90,14 @@ class LoginController extends Controller
         ]);
 
         if (!$result['success']) {
-            if (in_array($result['code'], [422, 503], true)) {
+            if ($result['code'] === 422) {
                 return $this->legacyResponse(self::API_NAME, [
-                    'code' => $result['code'],
-                    'status' => $result['code'],
+                    'code' => 422,
+                    'status' => 422,
                     'message' => $result['message'],
-                ], $result['code']);
+                ], 422);
             }
-            // Legacy contract: "email sudah ada" / "password ga sama" were HTTP 200 with code 200.
+            // Legacy contract: "password ga sama" was HTTP 200 with code 200.
             return $this->legacyResponse(self::API_NAME, ['code' => 200, 'message' => $result['message']], 200);
         }
 
@@ -169,6 +177,8 @@ class LoginController extends Controller
         // auth()->attempt($user->toArray()) removed - see login() above.
         Help::setCookie('ssid', Hash::make($user->name));
 
+        $cookie = AuthCookieService::makeCookie($result['data']['api_token']);
+
         // Legacy flow (default): the current frontend reads the credentials from the query
         // string, exactly like the Laravel 8 version's auto-submitted GET form did.
         if (config('app-settings.oauth.legacy_redirect', true)) {
@@ -177,7 +187,7 @@ class LoginController extends Controller
                 'name' => $result['data']['name'],
                 'email' => $result['data']['email'],
                 'img' => $result['data']['img'],
-            ]));
+            ]))->withCookie($cookie);
         }
 
         // SECURITY FIX: Use secure token exchange instead of passing credentials in URL
@@ -195,7 +205,7 @@ class LoginController extends Controller
         );
 
         // Only pass the exchange code in URL, not sensitive data
-        return redirect()->away($redirectUrl . '?code=' . $exchangeCode);
+        return redirect()->away($redirectUrl . '?code=' . $exchangeCode)->withCookie($cookie);
     }
 
     /**
@@ -223,9 +233,60 @@ class LoginController extends Controller
             ], 401);
         }
 
-        return response()->json([
+        $realToken = $data['api_token'] ?? null;
+        if (AuthCookieService::isCookieMode($request) && isset($data['api_token'])) {
+            $data['api_token'] = AuthCookieService::SENTINEL;
+        }
+
+        $response = response()->json([
             'success' => true,
             'data' => $data
         ]);
+
+        if (is_string($realToken) && $realToken !== '') {
+            $response->withCookie(AuthCookieService::makeCookie($realToken));
+        }
+
+        return $response;
+    }
+
+    /**
+     * Migrate an existing localStorage token into an httpOnly cookie.
+     */
+    public function establishSession(Request $request)
+    {
+        $token = $request->input('api_token');
+
+        if (!AuthCookieService::isValidTokenFormat($token)) {
+            return response()->json([
+                'code' => 401,
+                'message' => 'Invalid Token! Access Prohibited',
+            ], 401);
+        }
+
+        $user = $this->authService->resolveUserFromToken(trim($token));
+
+        if ($user === null) {
+            return response()->json([
+                'code' => 401,
+                'message' => 'Invalid Token! Access Prohibited',
+            ], 401);
+        }
+
+        return response()->json([
+            'code' => 200,
+            'message' => 'Session established',
+        ], 200)->withCookie(AuthCookieService::makeCookie($user->api_token));
+    }
+
+    /**
+     * Expire the httpOnly auth cookie.
+     */
+    public function logout()
+    {
+        return response()->json([
+            'code' => 200,
+            'message' => 'Logged out',
+        ], 200)->withCookie(AuthCookieService::expireCookie());
     }
 }

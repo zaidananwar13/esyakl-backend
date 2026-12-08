@@ -36,12 +36,6 @@ class UserControllerTest extends TestCase
     }
 
     #[Test]
-    public function register_method_exists()
-    {
-        $this->assertTrue(method_exists($this->controller, 'register'));
-    }
-
-    #[Test]
     public function profile_returns_success_response_with_valid_token()
     {
         $request = Request::create('/api/profile', 'GET', ['api_token' => 'valid_token']);
@@ -781,8 +775,6 @@ class UserControllerTest extends TestCase
     {
         $expectedMethods = [
             'index',
-            'register',
-            'registerPost',
             'profile',
             'getMentor',
             'userProfile',

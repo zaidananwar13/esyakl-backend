@@ -8,9 +8,16 @@ use App\Models\DiscussionView;
 use App\Models\Kelas;
 use App\Models\LikePost;
 use App\Models\User;
+use App\Services\Security\UserHtmlSanitizer;
 
 class DiscussionService
 {
+    private UserHtmlSanitizer $sanitizer;
+
+    public function __construct(?UserHtmlSanitizer $sanitizer = null)
+    {
+        $this->sanitizer = $sanitizer ?? new UserHtmlSanitizer();
+    }
     public function getClasses(): array
     {
         return Kelas::select('id_class as id', 'title as class')->get()->toArray();
@@ -50,7 +57,7 @@ class DiscussionService
             'owner' => $userId,
             'id_class' => $classId,
             'title' => $title,
-            'content' => $content,
+            'content' => $this->sanitizer->sanitize($content),
         ]);
 
         if ($created) {
@@ -66,7 +73,7 @@ class DiscussionService
             'owner' => $userId,
             'commented' => $commented,
             'id_commented' => $postId,
-            'content' => $content,
+            'content' => $this->sanitizer->sanitize($content),
         ]);
 
         if ($created) {
@@ -170,7 +177,7 @@ class DiscussionService
             ],
             'id_discuss' => $discussion->id_class_discussion,
             'title' => $discussion->title,
-            'content' => $discussion->content,
+            'content' => $this->sanitizer->sanitize($discussion->content),
             'views' => $views,
             'viewed' => $viewed,
             'like' => $likeData['like'],
@@ -203,7 +210,7 @@ class DiscussionService
                     'is_teacher' => $user->type === 'teacher',
                 ],
                 'id_comment' => $comment->id_comment,
-                'content' => $comment->content,
+                'content' => $this->sanitizer->sanitize($comment->content),
                 'commented' => false,
                 'like' => $likeData['like'],
                 'dislike' => $likeData['dislike'],

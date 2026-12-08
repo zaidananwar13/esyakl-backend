@@ -28,33 +28,6 @@ class UserController extends Controller
         return $this->userService->getAllUsers();
     }
 
-    public function register()
-    {
-        return view('test.register');
-    }
-
-    public function registerPost(Request $request)
-    {
-        $this->validate($request, [
-            'email' => 'required',
-            'password' => 'required',
-            'repassword' => 'required',
-            'agreeTerms' => 'checked'
-        ]);
-
-        if ($request->password != $request->repassword) {
-            return redirect('api/register')->with('warning', 'Password harus diisi sama');
-        }
-
-        $result = $this->userService->registerUser($request->email, $request->password);
-
-        if (!$result['success']) {
-            return redirect('api/register')->with('info', $result['message']);
-        }
-
-        return redirect('api/register')->with('success', $result['message']);
-    }
-
     public function profile(Request $request)
     {
         $result = $this->userService->getProfile($request->input("api_token"));
