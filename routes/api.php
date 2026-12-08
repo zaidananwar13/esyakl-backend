@@ -50,6 +50,14 @@ Route::post('harakat/vocalize', [HarakatController::class, 'vocalize'])->middlew
 Route::post('api/harakat/vocalize', [HarakatController::class, 'vocalize'])->middleware('throttle:harakat');
 Route::match(['get', 'post'], 'api/get/all/{text?}', [HarakatController::class, 'vocalizeLegacy'])->middleware('throttle:harakat');
 
+// Harakat Bidirectional Translation & Document Processing
+Route::post('harakat/translate', [HarakatController::class, 'translate'])->middleware('throttle:harakat');
+Route::post('api/harakat/translate', [HarakatController::class, 'translate'])->middleware('throttle:harakat');
+Route::post('harakat/document', [HarakatController::class, 'processDocument'])->middleware('throttle:harakat-document');
+Route::post('api/harakat/document', [HarakatController::class, 'processDocument'])->middleware('throttle:harakat-document');
+Route::post('harakat/document/export', [HarakatController::class, 'exportDocument'])->middleware('throttle:harakat');
+Route::post('api/harakat/document/export', [HarakatController::class, 'exportDocument'])->middleware('throttle:harakat');
+
 Route::get('overview-{id}', [OverviewController::class, 'index']);
 
 Route::get('kategori', [KategoriController::class, 'index']);

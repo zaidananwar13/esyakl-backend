@@ -110,7 +110,7 @@ class RouteServiceProvider extends ServiceProvider
             });
         });
 
-        // Rate limiting for harakat vocalization AI requests
+        // Rate limiting for harakat vocalization & translation AI requests
         RateLimiter::for('harakat', function (Request $request) {
             return Limit::perMinute(20)->by($request->ip())->response(function () {
                 return response()->json([
@@ -120,6 +120,21 @@ class RouteServiceProvider extends ServiceProvider
                     'message' => 'Terlalu banyak permintaan harakat. Silakan coba lagi beberapa saat lagi.',
                     'text' => '',
                     'aroef' => []
+                ], 429);
+            });
+        });
+
+        // Stricter rate limiting for multi-chunk document vocalization uploads (up to 5 AI calls each)
+        RateLimiter::for('harakat-document', function (Request $request) {
+            return Limit::perMinute(6)->by($request->ip())->response(function () {
+                return response()->json([
+                    'title' => config('app-settings.api.title_prefix', 'E - Syakl') . ' | Harakat API',
+                    'code' => 429,
+                    'status' => 429,
+                    'message' => 'Terlalu banyak unggahan dokumen. Silakan coba lagi dalam satu menit.',
+                    'original_text' => '',
+                    'vocalized_text' => '',
+                    'paragraphs' => []
                 ], 429);
             });
         });
