@@ -86,6 +86,7 @@ class HarakatTranslationServiceTest extends TestCase
 
     public function test_translate_cascades_groq_to_gemini_to_openai_and_isolates_prompt()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'groq-key');
         Config::set('services.gemini.api_key', 'gemini-key');
         Config::set('services.openai.api_key', 'openai-key');
@@ -127,6 +128,7 @@ class HarakatTranslationServiceTest extends TestCase
 
     public function test_translate_throws_exception_when_no_api_keys_configured()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', '');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');
@@ -137,6 +139,7 @@ class HarakatTranslationServiceTest extends TestCase
 
     public function test_translate_cascades_gemini_models_on_503_before_succeeding()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', '');
         Config::set('services.gemini.api_key', 'gemini-key');
         Config::set('services.gemini.model', 'gemini-3.5-flash-lite');
@@ -175,5 +178,41 @@ class HarakatTranslationServiceTest extends TestCase
         $this->assertEquals('Selamat pagi', $result['translated_text']);
         $this->assertEquals('English', $result['source_lang']);
         $this->assertEquals('Indonesian', $result['target_lang']);
+    }
+
+    public function test_translate_uses_freellmapi_as_primary_provider()
+    {
+        Config::set('services.freellmapi.api_key', 'freellmapi-28-secret');
+        Config::set('services.freellmapi.base_url', 'https://llm.idosiregar.my.id/v1');
+        Config::set('services.freellmapi.model', 'auto');
+        Config::set('services.groq.api_key', 'groq-key');
+        Config::set('services.gemini.api_key', '');
+        Config::set('services.openai.api_key', '');
+
+        Http::fake([
+            'https://llm.idosiregar.my.id/v1/chat/completions' => Http::response([
+                'choices' => [
+                    [
+                        'message' => [
+                            'content' => json_encode([
+                                'translated_text' => 'الْكِتَابُ جَدِيدٌ',
+                                'transliteration' => 'Al-kitabu jadidun',
+                            ]),
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $result = $this->service->translate('Buku itu baru', 'id', 'ar');
+
+        $this->assertEquals('الْكِتَابُ جَدِيدٌ', $result['translated_text']);
+        $this->assertEquals('Al-kitabu jadidun', $result['transliteration']);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://llm.idosiregar.my.id/v1/chat/completions'
+                && ($request->data()['model'] ?? null) === 'auto';
+        });
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.groq.com'));
     }
 }

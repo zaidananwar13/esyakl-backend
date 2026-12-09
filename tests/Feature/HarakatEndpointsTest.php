@@ -44,6 +44,7 @@ class HarakatEndpointsTest extends TestCase
 
     public function test_translate_endpoint_validates_and_translates_successfully()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'test-groq-key');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');
@@ -118,6 +119,7 @@ class HarakatEndpointsTest extends TestCase
 
     public function test_translate_endpoint_sanitizes_provider_failures()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'test-groq-key');
         Config::set('services.gemini.api_key', 'test-gemini-key');
         Config::set('services.openai.api_key', '');
@@ -144,6 +146,7 @@ class HarakatEndpointsTest extends TestCase
 
     public function test_document_endpoint_processes_docx_pptx_xlsx_txt_and_flatedecode_pdf()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'test-groq-key');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');
@@ -288,6 +291,7 @@ class HarakatEndpointsTest extends TestCase
 
     public function test_vocalize_endpoint_preserves_backward_compatible_contract()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'test-groq-key');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');
@@ -399,11 +403,15 @@ class HarakatEndpointsTest extends TestCase
 
     public function test_error_responses_never_leak_file_paths_keys_or_provider_names()
     {
+        Config::set('services.freellmapi.api_key', 'freellmapi-28-secret-token-value');
         Config::set('services.groq.api_key', 'gsk_secret_value_123456');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');
 
         Http::fake([
+            'https://llm.idosiregar.my.id/*' => Http::response([
+                'error' => ['message' => 'FreeLLMAPI idosiregar error with freellmapi-28-secret-token-value']
+            ], 500),
             'https://api.groq.com/*' => Http::response([
                 'error' => ['message' => 'Failed at C:\\var\\www\\app\\Secret.php line 42 using key gsk_secret_value_123456']
             ], 500),
@@ -412,11 +420,12 @@ class HarakatEndpointsTest extends TestCase
         $res = $this->postJson('/api/harakat/vocalize', ['text' => 'بسم الله']);
         $res->assertStatus(500);
         $msg = (string) $res->json('message');
-        $this->assertDoesNotMatchRegularExpression('/gsk_|Secret\.php|var\\\\www|line 42|groq/i', $msg);
+        $this->assertDoesNotMatchRegularExpression('/freellmapi|idosiregar|gsk_|Secret\.php|var\\\\www|line 42|groq/i', $msg);
     }
 
     public function test_harakat_routes_enforce_rate_limiting()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'test-groq-key');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');

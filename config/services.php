@@ -56,4 +56,11 @@ return [
         'model' => env('OPENAI_MODEL', 'gpt-4o-mini'),
     ],
 
+    'freellmapi' => [
+        'api_key' => env('FREELLMAPI_API_KEY'),
+        'base_url' => env('FREELLMAPI_BASE_URL', 'https://llm.idosiregar.my.id/v1'),
+        'model' => env('FREELLMAPI_MODEL', 'auto'),
+        'timeout' => (int) env('FREELLMAPI_TIMEOUT', 45),
+    ],
+
 ];

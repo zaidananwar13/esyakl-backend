@@ -39,12 +39,13 @@ class HarakatServiceTest extends TestCase
 
     public function test_vocalize_throws_exception_when_api_keys_missing()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.gemini.api_key', '');
         Config::set('services.groq.api_key', '');
         Config::set('services.openai.api_key', '');
 
         $this->expectException(Exception::class);
-        $this->expectExceptionMessage('API Key AI (GEMINI_API_KEY atau GROQ_API_KEY) belum dikonfigurasi');
+        $this->expectExceptionMessage('API Key AI (FREELLMAPI_API_KEY, GEMINI_API_KEY atau GROQ_API_KEY) belum dikonfigurasi');
 
         $this->service->vocalize('في المسجد');
     }
@@ -73,6 +74,9 @@ class HarakatServiceTest extends TestCase
 
     public function test_vocalize_calls_gemini_api_and_parses_json_response()
     {
+        Config::set('services.freellmapi.api_key', '');
+        Config::set('services.groq.api_key', '');
+        Config::set('services.openai.api_key', '');
         Config::set('services.gemini.api_key', 'test-api-key');
         Config::set('services.gemini.model', 'gemini-2.5-flash');
 
@@ -113,6 +117,9 @@ class HarakatServiceTest extends TestCase
 
     public function test_vocalize_handles_api_failure_response()
     {
+        Config::set('services.freellmapi.api_key', '');
+        Config::set('services.groq.api_key', '');
+        Config::set('services.openai.api_key', '');
         Config::set('services.gemini.api_key', 'test-api-key');
 
         Http::fake([
@@ -132,6 +139,7 @@ class HarakatServiceTest extends TestCase
 
     public function test_vocalize_normalizes_posisi_field_when_present_or_missing()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', '');
         Config::set('services.openai.api_key', '');
         Config::set('services.gemini.api_key', 'test-api-key');
@@ -188,6 +196,7 @@ class HarakatServiceTest extends TestCase
 
     public function test_vocalize_isolates_user_input_and_includes_posisi_in_prompt()
     {
+        Config::set('services.freellmapi.api_key', '');
         Config::set('services.groq.api_key', 'groq-key');
         Config::set('services.gemini.api_key', '');
         Config::set('services.openai.api_key', '');
@@ -216,5 +225,92 @@ class HarakatServiceTest extends TestCase
                 && !str_contains($body, 'كتاب<\/arabic_text>')
                 && !str_contains($body, '<\/ARABIC_TEXT>');
         });
+    }
+
+    public function test_vocalize_prefers_freellmapi_with_auto_model_and_falls_back_on_error()
+    {
+        Config::set('services.freellmapi.api_key', 'freellmapi-28-test-key');
+        Config::set('services.freellmapi.base_url', 'https://llm.idosiregar.my.id/v1/');
+        Config::set('services.freellmapi.model', 'auto');
+        Config::set('services.groq.api_key', 'groq-key');
+        Config::set('services.gemini.api_key', '');
+        Config::set('services.openai.api_key', '');
+
+        Http::fake([
+            'https://llm.idosiregar.my.id/v1/chat/completions' => Http::response([
+                'choices' => [
+                    [
+                        'message' => [
+                            'content' => "<think>checking nahwu</think>\n```json\n" . json_encode([
+                                'text' => 'الْحَمْدُ لِلَّهِ',
+                                'aroef' => [
+                                    [
+                                        'arab' => 'الْحَمْدُ',
+                                        'jenis' => 'Isim',
+                                        'hukum' => "Marfu'",
+                                        'tanda' => 'Dhammah',
+                                        'posisi' => "Mubtada'",
+                                        'penjelasan' => 'Subjek kalimat',
+                                        'arti' => 'Segala puji',
+                                    ],
+                                ],
+                            ]) . "\n```",
+                        ],
+                    ],
+                ],
+            ], 200),
+            'https://api.groq.com/*' => Http::response(['error' => ['message' => 'Should not be called']], 500),
+        ]);
+
+        $result = $this->service->vocalize('الحمد لله', 'Indonesian');
+
+        $this->assertEquals('الْحَمْدُ لِلَّهِ', $result['text']);
+        $this->assertEquals('الْحَمْدُ', $result['aroef'][0]['arab']);
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://llm.idosiregar.my.id/v1/chat/completions'
+                && ($request->data()['model'] ?? null) === 'auto'
+                && $request->hasHeader('Authorization', 'Bearer freellmapi-28-test-key');
+        });
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.groq.com'));
+    }
+
+    public function test_vocalize_retries_without_response_format_and_falls_back_when_freellmapi_down()
+    {
+        Config::set('services.freellmapi.api_key', 'freellmapi-28-test-key');
+        Config::set('services.freellmapi.base_url', 'https://llm.idosiregar.my.id/v1');
+        Config::set('services.freellmapi.model', 'auto');
+        Config::set('services.groq.api_key', 'groq-key');
+        Config::set('services.gemini.api_key', '');
+        Config::set('services.openai.api_key', '');
+
+        $freeLlmCalls = 0;
+        Http::fake([
+            'https://llm.idosiregar.my.id/*' => function ($request) use (&$freeLlmCalls) {
+                $freeLlmCalls++;
+                if ($freeLlmCalls === 1) {
+                    return Http::response(['error' => ['message' => 'response_format json_object is not supported']], 400);
+                }
+
+                return Http::response(['error' => ['message' => 'Home server upstream offline']], 503);
+            },
+            'https://api.groq.com/*' => Http::response([
+                'choices' => [
+                    [
+                        'message' => [
+                            'content' => json_encode([
+                                'text' => 'بِسْمِ اللَّهِ',
+                                'aroef' => [],
+                            ]),
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $result = $this->service->vocalize('بسم الله', 'Indonesian');
+
+        $this->assertEquals(2, $freeLlmCalls);
+        $this->assertEquals('بِسْمِ اللَّهِ', $result['text']);
     }
 }

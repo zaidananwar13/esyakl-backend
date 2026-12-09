@@ -473,7 +473,7 @@ class HarakatController extends Controller
     {
         $rawMessage = $e->getMessage();
         $isTechnical = (bool) preg_match(
-            '/gemini|groq|openai|google|curl|guzzle|http|token|key|secret|credential|authorization|bearer|exception|status|tier|demand|quota|\bai\b|error|api|model|timeout|ssl|connection|401|403|404|429|500|502|503|DOMDocument|ZipArchive|Dompdf|gzuncompress|gzinflate|SQLSTATE|stack trace|line \d+|[A-Za-z]:\\\\|\/(?:var|home|usr|etc|tmp|app|vendor|storage|srv|opt|Users|Documents)\b|\.php\b|\b(?:sk-|gsk_|AIza)[A-Za-z0-9_-]{6,}/i',
+            '/freellmapi|idosiregar|gemini|groq|openai|google|curl|guzzle|http|token|key|secret|credential|authorization|bearer|exception|status|tier|demand|quota|\bai\b|error|api|model|timeout|ssl|connection|401|403|404|429|500|502|503|DOMDocument|ZipArchive|Dompdf|gzuncompress|gzinflate|SQLSTATE|stack trace|line \d+|[A-Za-z]:\\\\|\/(?:var|home|usr|etc|tmp|app|vendor|storage|srv|opt|Users|Documents)\b|\.php\b|\b(?:sk-|gsk_|AIza|freellmapi-)[A-Za-z0-9_-]{6,}/i',
             $rawMessage
         );
 
