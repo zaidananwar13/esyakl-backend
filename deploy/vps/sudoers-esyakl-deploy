@@ -1,0 +1,4 @@
+# E-Syakl — the ONLY root commands `deploy` may run (`deploy` is NOT in sudo group).
+# Install: sudo install -m 440 deploy/vps/sudoers-esyakl-deploy /etc/sudoers.d/esyakl-deploy
+#          sudo visudo -cf /etc/sudoers.d/esyakl-deploy
+deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload php8.4-fpm, /usr/bin/systemctl reload php8.1-fpm

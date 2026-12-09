@@ -1,0 +1,14 @@
+# E-Syakl — fail2ban
+# Install: sudo cp deploy/vps/fail2ban-jail.local /etc/fail2ban/jail.local
+#          sudo systemctl enable --now fail2ban && sudo systemctl restart fail2ban
+
+[DEFAULT]
+backend = systemd
+bantime = 1h
+findtime = 10m
+maxretry = 5
+bantime.increment = true
+bantime.maxtime = 1w
+
+[sshd]
+enabled = true

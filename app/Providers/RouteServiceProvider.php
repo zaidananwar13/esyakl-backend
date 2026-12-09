@@ -5,8 +5,10 @@ namespace App\Providers;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Throwable;
 
 class RouteServiceProvider extends ServiceProvider
 {
@@ -54,6 +56,16 @@ class RouteServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
 
         $this->routes(function () {
+            Route::get('/up', function () {
+                try {
+                    DB::select('select 1');
+
+                    return response()->json(['status' => 'ok'], 200);
+                } catch (Throwable) {
+                    return response()->json(['status' => 'error'], 503);
+                }
+            })->name('health');
+
             Route::prefix('web')
                 ->middleware('web')
                 ->namespace($this->namespace)

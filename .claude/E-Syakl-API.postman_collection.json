@@ -1,0 +1,509 @@
+{
+	"info": {
+		"_postman_id": "e-syakl-api-v11",
+		"name": "E-Syakl API (Laravel 11 & PHP 8.4)",
+		"description": "Comprehensive API collection for E-Syakl / Arabic-Go LMS Backend running on Laravel 11.x and PHP 8.4.\n\n### Authentication\nMost endpoints require an `api_token` passed as a query param, form-data, or JSON body.\n\n### Environment Variables\n- `base_url`: `http://127.0.0.1:8000` (or `http://esyakl-backend.test` in Laragon)\n- `api_token`: The user's active API token received after login/registration\n- `class_id`: ID of a course class (e.g. `1`)",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://127.0.0.1:8000",
+			"type": "string"
+		},
+		{
+			"key": "api_token",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "class_id",
+			"value": "1",
+			"type": "string"
+		}
+	],
+	"item": [
+		{
+			"name": "01. Authentication",
+			"item": [
+				{
+					"name": "Register",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var jsonData = pm.response.json();",
+									"if (jsonData.data && jsonData.data.api_token) {",
+									"    pm.collectionVariables.set('api_token', jsonData.data.api_token);",
+									"}"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"email\": \"testuser@example.com\",\n    \"password\": \"SecurePass123!\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/register",
+							"host": ["{{base_url}}"],
+							"path": ["register"]
+						}
+					}
+				},
+				{
+					"name": "Login",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var jsonData = pm.response.json();",
+									"if (jsonData.data && jsonData.data.api_token) {",
+									"    pm.collectionVariables.set('api_token', jsonData.data.api_token);",
+									"}"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"email\": \"testuser@example.com\",\n    \"password\": \"SecurePass123!\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/login",
+							"host": ["{{base_url}}"],
+							"path": ["login"]
+						}
+					}
+				},
+				{
+					"name": "Forgot Password Request",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"email\": \"testuser@example.com\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/forgot-password",
+							"host": ["{{base_url}}"],
+							"path": ["forgot-password"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "02. Classes & Learning Paths",
+			"item": [
+				{
+					"name": "Get Categories",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/kategori",
+							"host": ["{{base_url}}"],
+							"path": ["kategori"]
+						}
+					}
+				},
+				{
+					"name": "Get All Classes",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/kelas",
+							"host": ["{{base_url}}"],
+							"path": ["kelas"]
+						}
+					}
+				},
+				{
+					"name": "Get Class Detail",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/kelas/{{class_id}}",
+							"host": ["{{base_url}}"],
+							"path": ["kelas", "{{class_id}}"]
+						}
+					}
+				},
+				{
+					"name": "Search Classes",
+					"request": {
+						"method": "POST",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/kelas/search/nahwu",
+							"host": ["{{base_url}}"],
+							"path": ["kelas", "search", "nahwu"]
+						}
+					}
+				},
+				{
+					"name": "Get Learning Paths",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/learningpath",
+							"host": ["{{base_url}}"],
+							"path": ["learningpath"]
+						}
+					}
+				},
+				{
+					"name": "Get Learning Path Detail",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/learningpath/1",
+							"host": ["{{base_url}}"],
+							"path": ["learningpath", "1"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "03. Syllabus & Course Content",
+			"item": [
+				{
+					"name": "Get Class Syllabus (Auth)",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/silabus/{{class_id}}?api_token={{api_token}}",
+							"host": ["{{base_url}}"],
+							"path": ["silabus", "{{class_id}}"],
+							"query": [
+								{"key": "api_token", "value": "{{api_token}}"}
+							]
+						}
+					}
+				},
+				{
+					"name": "Get Syllabus Material (Auth)",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/silabus/materi/1?api_token={{api_token}}",
+							"host": ["{{base_url}}"],
+							"path": ["silabus", "materi", "1"],
+							"query": [
+								{"key": "api_token", "value": "{{api_token}}"}
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "04. Payments & Midtrans",
+			"item": [
+				{
+					"name": "Create Snap Payment Token",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"class\": {{class_id}},\n    \"promo_code\": \"\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/payment/create",
+							"host": ["{{base_url}}"],
+							"path": ["payment", "create"]
+						}
+					}
+				},
+				{
+					"name": "Validate Promo Code",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"code\": \"ARABICGO2026\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/promo-code",
+							"host": ["{{base_url}}"],
+							"path": ["promo-code"]
+						}
+					}
+				},
+				{
+					"name": "Finish Payment Client Callback",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"order_id\": \"1793724000$1\",\n    \"transaction_time\": \"2026-11-03 12:00:00\",\n    \"payment_type\": \"qris\",\n    \"gross_amount\": 150000\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/finish-payment",
+							"host": ["{{base_url}}"],
+							"path": ["finish-payment"]
+						}
+					}
+				},
+				{
+					"name": "Midtrans Webhook Notification (Server-to-Server)",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"order_id\": \"1793724000$1\",\n    \"status_code\": \"200\",\n    \"gross_amount\": \"150000.00\",\n    \"signature_key\": \"5d41402abc4b2a76b9719d911017c592...\",\n    \"transaction_status\": \"settlement\",\n    \"payment_type\": \"qris\",\n    \"fraud_status\": \"accept\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/payment/notification",
+							"host": ["{{base_url}}"],
+							"path": ["payment", "notification"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "05. My Learning & Classroom",
+			"item": [
+				{
+					"name": "My Learning Dashboard",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/my-class",
+							"host": ["{{base_url}}"],
+							"path": ["my-class"]
+						}
+					}
+				},
+				{
+					"name": "Get Classroom Detail",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"id_class\": {{class_id}}\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/my-class/classroom",
+							"host": ["{{base_url}}"],
+							"path": ["my-class", "classroom"]
+						}
+					}
+				},
+				{
+					"name": "Update Lesson Progress",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"id_class\": {{class_id}},\n    \"id_syllabus\": 1\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/progress",
+							"host": ["{{base_url}}"],
+							"path": ["progress"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "06. Quizzes & Certification",
+			"item": [
+				{
+					"name": "Get Quiz Questions",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"silabus\": 1\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/quiz",
+							"host": ["{{base_url}}"],
+							"path": ["quiz"]
+						}
+					}
+				},
+				{
+					"name": "Submit Quiz Answers",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"id_syllabus\": 1,\n    \"answers\": [\n        {\"id_quiz\": 1, \"answer\": \"A\"}\n    ]\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/quiz/submit",
+							"host": ["{{base_url}}"],
+							"path": ["quiz", "submit"]
+						}
+					}
+				},
+				{
+					"name": "Get My Certificates",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/certificate",
+							"host": ["{{base_url}}"],
+							"path": ["certificate"]
+						}
+					}
+				},
+				{
+					"name": "Public Shared Certificate",
+					"request": {
+						"method": "GET",
+						"header": [{"key": "Accept", "value": "application/json"}],
+						"url": {
+							"raw": "{{base_url}}/certificate/SAMPLE_TOKEN_123",
+							"host": ["{{base_url}}"],
+							"path": ["certificate", "SAMPLE_TOKEN_123"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "07. Profile & Account",
+			"item": [
+				{
+					"name": "Get Profile",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/profile",
+							"host": ["{{base_url}}"],
+							"path": ["profile"]
+						}
+					}
+				},
+				{
+					"name": "Update Profile",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"name\": \"Ahmad Abdullah\",\n    \"username\": \"ahmad_abd\",\n    \"about\": \"Pencinta Bahasa Arab\",\n    \"current_job\": \"Pelajar\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/profile/update",
+							"host": ["{{base_url}}"],
+							"path": ["profile", "update"]
+						}
+					}
+				},
+				{
+					"name": "Update Password",
+					"request": {
+						"method": "POST",
+						"header": [
+							{"key": "Accept", "value": "application/json"},
+							{"key": "Content-Type", "value": "application/json"}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"api_token\": \"{{api_token}}\",\n    \"password\": \"NewPassword123!\",\n    \"password_confirmation\": \"NewPassword123!\",\n    \"old_password\": \"SecurePass123!\"\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/profile/update/password",
+							"host": ["{{base_url}}"],
+							"path": ["profile", "update", "password"]
+						}
+					}
+				}
+			]
+		}
+	]
+}
+

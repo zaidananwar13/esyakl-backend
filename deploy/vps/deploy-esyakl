@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#
+# Wrapper 1 perintah untuk deploy / rollback ketiga repo Arabic-Go / E-Syakl.
+# Install (sebagai ops):
+#   sudo install -m 755 /var/www/api.arabic-go.com/current/deploy/vps/deploy-esyakl /usr/local/bin/deploy-esyakl
+#
+# Pemakaian (sebagai user deploy):
+#   deploy-esyakl api [main|--rollback]
+#   deploy-esyakl fe [main|--rollback]
+#   deploy-esyakl admin [main|--rollback]
+#   deploy-esyakl all [main]
+set -Eeuo pipefail
+
+if [[ "$(id -un)" != "deploy" ]]; then
+    echo "Jalankan sebagai user deploy:  sudo -iu deploy deploy-esyakl $*" >&2
+    exit 1
+fi
+
+TARGET="${1:-}"
+ACTION="${2:-main}"
+
+run_api()   { bash /var/www/api.arabic-go.com/current/deploy/deploy-api.sh "$ACTION"; }
+run_fe()    { bash /var/www/arabic-go.com/current/deploy/deploy-fe.sh "$ACTION"; }
+run_admin() { bash /var/www/admin.arabic-go.com/current/deploy/deploy-admin.sh "$ACTION"; }
+
+case "$TARGET" in
+    api)   run_api ;;
+    fe)    run_fe ;;
+    admin) run_admin ;;
+    all)
+        if [[ "$ACTION" == "--rollback" ]]; then
+            echo "Rollback harus dilakukan per aplikasi: deploy-esyakl <api|fe|admin> --rollback" >&2
+            exit 1
+        fi
+        run_admin
+        run_api
+        run_fe
+        ;;
+    *)
+        echo "Pemakaian: deploy-esyakl <api|fe|admin|all> [main|--rollback]" >&2
+        exit 1
+        ;;
+esac

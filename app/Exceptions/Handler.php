@@ -2,6 +2,7 @@
 
 namespace App\Exceptions;
 
+use App\Support\Monitoring\ExceptionReporter;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Throwable;
 
@@ -20,7 +21,7 @@ class Handler extends ExceptionHandler
     public function register()
     {
         $this->reportable(function (Throwable $e) {
-            //
+            app(ExceptionReporter::class)->report($e);
         });
     }
 }

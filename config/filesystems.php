@@ -53,9 +53,14 @@ return [
             'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
         ],
 
-        'project' =>  [
+        'project' => [
             'driver' => 'local',
-            'root'   => '/var/www/admin.arabic-go.com/uploads/project/',
+            'root'   => env('PROJECT_UPLOAD_PATH', '/var/www/admin.arabic-go.com/uploads/project/'),
+        ],
+
+        'backups' => [
+            'driver' => 'local',
+            'root'   => env('BACKUP_LOCAL_PATH') ?: storage_path('app/backups'),
         ],
     ],
 

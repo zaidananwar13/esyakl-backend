@@ -1,0 +1,324 @@
+{
+  "info": {
+    "name": "E-Syakl — Security Checks (LOCAL only)",
+    "description": "Memeriksa 5 temuan keamanan pada salinan LOKAL esyakl-backend (http://esyakl-backend.test).\n\nJALANKAN HANYA DI LOKAL. Jangan arahkan {{base_url}} ke server produksi (api.arabic-go.com) — beberapa request mengirim klaim pembayaran palsu dan menguji akses data; itu hanya pantas pada data uji milik sendiri.\n\nCara pakai:\n1. Pastikan server lokal jalan di branch upgrade/laravel-13 (yang sudah diperbaiki).\n2. Jalankan folder '0. Setup' sekali untuk membuat akun uji dan mengambil api_token otomatis.\n3. Buka tiap folder S1..S5 dan tekan Send. Tab 'Test Results' menunjukkan apakah perbaikan bekerja.\n\nUntuk melihat perilaku LAMA (masih bocor), arahkan {{base_url}} ke salinan branch 'main' yang Anda jalankan terpisah. Jangan pernah ke produksi.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://esyakl-backend.test" },
+    { "key": "test_email", "value": "" },
+    { "key": "api_token", "value": "" },
+    { "key": "option_id", "value": "570" }
+  ],
+  "item": [
+    {
+      "name": "0. Setup",
+      "item": [
+        {
+          "name": "Register akun uji",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Buat email unik agar bisa dijalankan berulang kali.",
+                  "const email = 'sec-check-' + Date.now() + '@example.test';",
+                  "pm.collectionVariables.set('test_email', email);",
+                  "pm.collectionVariables.set('test_password', 'SecCheck#2026');"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Register diproses (200/201/409)', function () {",
+                  "  pm.expect([200,201,409]).to.include(pm.response.code);",
+                  "});",
+                  "console.log('Email uji:', pm.collectionVariables.get('test_email'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "email", "value": "{{test_email}}" },
+                { "key": "password", "value": "{{test_password}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/v2/register",
+              "host": ["{{base_url}}"],
+              "path": ["v2", "register"]
+            },
+            "description": "Mendaftarkan akun uji baru. Email dibuat unik otomatis. Catatan: di sistem ini akun biasanya perlu verifikasi email sebelum bisa login; untuk uji keamanan di bawah, request publik (S1, S4) tidak butuh login sama sekali."
+          }
+        },
+        {
+          "name": "Login (ambil api_token otomatis)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "// Simpan api_token ke variabel koleksi bila login berhasil.",
+                  "let json; try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "const token = json && json.data && json.data.api_token;",
+                  "if (token) {",
+                  "  pm.collectionVariables.set('api_token', token);",
+                  "  console.log('api_token tersimpan ke variabel koleksi.');",
+                  "} else {",
+                  "  console.log('Login belum berhasil (code ' + pm.response.code + '). Jika akun perlu verifikasi email, lewati — S1 dan S4 tetap bisa dicoba tanpa login.');",
+                  "}",
+                  "pm.test('Login direspons server', function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200,403,422]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "email", "value": "{{test_email}}" },
+                { "key": "password", "value": "{{test_password}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/v2/login",
+              "host": ["{{base_url}}"],
+              "path": ["v2", "login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "S1 — Kebocoran data user (getusertoken)",
+      "item": [
+        {
+          "name": "GET /getusertoken",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Sudah diperbaiki: rute tidak ada (404)', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "pm.test('Tidak membocorkan daftar user', function () {",
+                  "  let json; try { json = pm.response.json(); } catch (e) { json = null; }",
+                  "  pm.expect(Array.isArray(json)).to.be.false;",
+                  "});",
+                  "// Pada branch LAMA (main), request ini balas 200 + array ±720 user (email, HP, alamat)."
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/getusertoken",
+              "host": ["{{base_url}}"],
+              "path": ["getusertoken"]
+            },
+            "description": "Dulu: dump data pribadi seluruh user tanpa login. Sekarang: 404."
+          }
+        },
+        {
+          "name": "GET /v2/getusertoken",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Sudah diperbaiki: rute tidak ada (404)', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v2/getusertoken",
+              "host": ["{{base_url}}"],
+              "path": ["v2", "getusertoken"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "S4 — Kunci jawaban kuis (option)",
+      "item": [
+        {
+          "name": "GET /v2/option/{id}",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Respons 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Sudah diperbaiki: field is_true tidak dikirim', function () {",
+                  "  const json = pm.response.json();",
+                  "  const rows = (json && json.data) || [];",
+                  "  rows.forEach(function (row) {",
+                  "    pm.expect(row).to.not.have.property('is_true');",
+                  "  });",
+                  "});",
+                  "// Pada branch LAMA, tiap opsi berisi is_true (0/1) = kunci jawaban."
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/v2/option/{{option_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["v2", "option", "{{option_id}}"]
+            },
+            "description": "Endpoint publik. Dulu mengembalikan is_true (kunci jawaban). Sekarang kolom itu tidak dipilih."
+          }
+        }
+      ]
+    },
+    {
+      "name": "S8 — Endpoint pantul input (notification/handle)",
+      "item": [
+        {
+          "name": "POST /notification/handle",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Sudah diperbaiki: rute tidak ada (404)', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "ping", "value": "halo" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/notification/handle",
+              "host": ["{{base_url}}"],
+              "path": ["notification", "handle"]
+            },
+            "description": "Dulu: tanpa auth, memantulkan input mentah. Sekarang: 404."
+          }
+        }
+      ]
+    },
+    {
+      "name": "S2 — Bypass pembayaran (finish-payment)",
+      "item": [
+        {
+          "name": "POST /v2/finish-payment (klaim palsu)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Klaim bayar palsu TIDAK diterima', function () {",
+                  "  // Perbaikan menolak karena tidak terverifikasi ke Midtrans / gateway tak terkonfigurasi.",
+                  "  pm.expect(pm.response.code).to.not.equal(200);",
+                  "  let json; try { json = pm.response.json(); } catch (e) { json = {}; }",
+                  "  if (json && json.code) pm.expect(json.code).to.be.oneOf([402,503,500,401,400,409]);",
+                  "});",
+                  "// Branch LAMA bisa membalas sukses dan membuka kelas premium tanpa verifikasi."
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{api_token}}" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "order_id", "value": "1700000000$35" },
+                { "key": "gross_amount", "value": "1" },
+                { "key": "payment_type", "value": "gopay" },
+                { "key": "transaction_time", "value": "2026-01-01 00:00:00" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/v2/finish-payment",
+              "host": ["{{base_url}}"],
+              "path": ["v2", "finish-payment"]
+            },
+            "description": "Mengirim klaim 'sudah bayar' palsu untuk kelas berbayar (id 35, Test Class). Butuh api_token hasil login. Perbaikan menolak karena status transaksi diverifikasi langsung ke Midtrans."
+          }
+        }
+      ]
+    },
+    {
+      "name": "S6 — CORS",
+      "item": [
+        {
+          "name": "GET /faq dari origin asing",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Origin asing tidak diizinkan', function () {",
+                  "  const allow = pm.response.headers.get('Access-Control-Allow-Origin');",
+                  "  // Seharusnya TIDAK memantulkan https://evil.example dan TIDAK '*'.",
+                  "  pm.expect(allow).to.not.equal('https://evil.example');",
+                  "  pm.expect(allow).to.not.equal('*');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Origin", "value": "https://evil.example" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/faq",
+              "host": ["{{base_url}}"],
+              "path": ["faq"]
+            },
+            "description": "Dulu public/index.php mengirim Access-Control-Allow-Origin: * untuk semua origin. Sekarang origin dibatasi CORS_ALLOWED_ORIGINS."
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+# E-Syakl — scheduled tasks.
+# Install: sudo cp deploy/vps/cron-esyakl /etc/cron.d/esyakl && sudo chmod 644 /etc/cron.d/esyakl
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Laravel scheduler — db:backup 00:00, esyakl:health-check tiap 5 menit, digest 08:00
+* * * * * www-data cd /var/www/api.arabic-go.com/current && php8.4 artisan schedule:run >> /dev/null 2>&1
+
+# Off-site copy to Google Drive at 01:30 WIB
+30 1 * * * deploy bash /var/www/api.arabic-go.com/current/deploy/vps/backup-offsite.sh >> /var/www/api.arabic-go.com/shared/storage/logs/backup-offsite.log 2>&1

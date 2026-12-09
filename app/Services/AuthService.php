@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Helpers\DateHelper;
 use App\Mail\RegistrationAttemptNoticeMail;
+use App\Services\Monitoring\HealthCheckService;
+use App\Support\Monitoring\Monitor;
 use App\Mail\VerificationMail;
 use App\Models\EmailVerification;
 use App\Models\User;
@@ -45,6 +47,8 @@ class AuthService
             ->first();
 
         if (!$user) {
+            Monitor::bump(HealthCheckService::FAILED_LOGINS);
+
             return [
                 'success' => false,
                 'code' => 403,
@@ -53,6 +57,8 @@ class AuthService
         }
 
         if (!Hash::check($password, $user->password)) {
+            Monitor::bump(HealthCheckService::FAILED_LOGINS);
+
             return [
                 'success' => false,
                 'code' => 403,

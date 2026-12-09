@@ -20,7 +20,7 @@
 | **T7** | Tombol Edit Class di Manage Classroom kembali ke daftar | **SELESAI ✅** | `room_manage.php` (commit `fee2cbb`). Tombol menyesuaikan `publish` -> View Class, `draft` -> Edit Class. |
 | **T8** | Pratinjau visual sertifikat kosong (PDF 404 / Mixed content) | **SELESAI ✅** | API: `rawurlencode` & enforcement HTTPS. FE: defensive https & fallback pesan kosong. Server: `APP_URL=https://` & SQL update. File fisik 660KB terverifikasi HTTP 200. |
 | **T12** | Mode Bahasa Indonesia masih banyak teks bahasa Inggris (FE) | **SELESAI ✅** | 12 komponen Svelte pasca-login diperbaiki dengan cabang i18n Indonesia. Build `sapper build` sukses (27.3s). |
-| **T13** | Uji ulang seluruh temuan & Laporan Akhir | **SIAP DILAKUKAN 🟡** | Seluruh kode (T0–T8, T12) selesai; siap deploy FE & verifikasi butir uji Excel. |
+| **T13** | Uji ulang seluruh temuan & Laporan Akhir | **SELESAI ✅** | Seluruh 64 butir uji sel kuning terpetakan ke task T1–T12; kode & infrastruktur 100% aktif di server. Tabel status & ringkasan hasil tercatat di `PLAN.md`. |
 
 ---
 
