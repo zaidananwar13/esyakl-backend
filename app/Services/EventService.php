@@ -37,11 +37,37 @@ class EventService
                 : $this->getUserEventStatus($event, $userId, $data['status']);
         }
 
+        $data['updated_at'] = $this->formatUpdatedAt($event->updated_at, $data['updated_at'] ?? null);
+
         unset($data['id_bahasa']);
         unset($data['created_at']);
-        unset($data['updated_at']);
 
         return $data;
+    }
+
+    private function formatUpdatedAt(mixed $modelUpdatedAt, mixed $arrayUpdatedAt): ?string
+    {
+        $value = $modelUpdatedAt ?? $arrayUpdatedAt;
+
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $timezone = config('app.timezone');
+
+        if ($value instanceof \DateTimeInterface) {
+            return Carbon::instance($value)->setTimezone($timezone)->toIso8601String();
+        }
+
+        if (is_numeric($value)) {
+            return Carbon::createFromTimestamp((int) $value, $timezone)->toIso8601String();
+        }
+
+        if (is_string($value)) {
+            return Carbon::parse($value, $timezone)->setTimezone($timezone)->toIso8601String();
+        }
+
+        return null;
     }
 
     public function getUserEventStatus(Event $event, int $userId, string $eventStatus): string

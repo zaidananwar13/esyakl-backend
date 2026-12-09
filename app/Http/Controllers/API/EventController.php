@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\EventService;
+use App\Services\Security\AuthCookieService;
 use App\Traits\ApiResponseTrait;
 use Illuminate\Http\Request;
 
@@ -21,13 +22,28 @@ class EventController extends Controller
         $this->eventService = $eventService;
     }
 
+    private function resolveAuthenticatedUser(Request $request): ?User
+    {
+        $resolvedUser = $request->user();
+        if ($resolvedUser instanceof User) {
+            return $resolvedUser;
+        }
+
+        $token = $request->bearerToken();
+        if (empty($token)) {
+            $token = AuthCookieService::extractValidCookieToken($request) ?? $request->input('api_token');
+        }
+
+        if (!AuthCookieService::isValidTokenFormat($token)) {
+            return null;
+        }
+
+        return User::where('api_token', trim($token))->first();
+    }
+
     public function index(Request $request, $id = null)
     {
-        $userId = null;
-        if ($request->input('api_token') !== null) {
-            $user = User::where('api_token', $request->input('api_token'))->first();
-            $userId = $user ? $user->id_user : null;
-        }
+        $userId = $this->resolveAuthenticatedUser($request)?->id_user;
 
         if ($id === null) {
             $events = $this->eventService->getActiveEvents($userId);
@@ -59,7 +75,7 @@ class EventController extends Controller
 
     public function history(Request $request)
     {
-        $user = User::where('api_token', $request->input('api_token'))->first();
+        $user = $this->resolveAuthenticatedUser($request);
 
         if ($user === null) {
             return $this->unauthorizedResponse(self::API_NAME, 'Unauthorized');
@@ -77,7 +93,7 @@ class EventController extends Controller
 
     public function attend(Request $request)
     {
-        $user = User::where('api_token', $request->input('api_token'))->first();
+        $user = $this->resolveAuthenticatedUser($request);
 
         if ($user === null) {
             return $this->unauthorizedResponse(self::API_NAME, 'Unauthorized');
@@ -102,11 +118,7 @@ class EventController extends Controller
 
     public function eventToday(Request $request)
     {
-        $userId = null;
-        if ($request->input('api_token') !== null) {
-            $user = User::where('api_token', $request->input('api_token'))->first();
-            $userId = $user ? $user->id_user : null;
-        }
+        $userId = $this->resolveAuthenticatedUser($request)?->id_user;
 
         $events = $this->eventService->getUpcomingEvents($userId);
 

@@ -5,6 +5,7 @@ namespace Tests\Unit\Controllers;
 use App\Http\Controllers\API\EventController;
 use App\Services\EventService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Mockery;
 use Tests\TestCase;
 
@@ -67,5 +68,25 @@ class EventControllerTest extends TestCase
         $body = json_decode($response->getContent(), true);
         $this->assertSame(200, $body['code']);
         $this->assertArrayNotHasKey('data', $body);
+    }
+
+    public function test_sentinel_or_invalid_api_token_does_not_query_user_table()
+    {
+        $userQueries = [];
+        DB::listen(function ($query) use (&$userQueries) {
+            if (stripos($query->sql, 'user') !== false) {
+                $userQueries[] = $query->sql;
+            }
+        });
+
+        $mockService = Mockery::mock(EventService::class);
+        $mockService->shouldReceive('getActiveEvents')->once()->with(null)->andReturn([]);
+        $mockService->shouldReceive('getUpcomingEvents')->once()->with(null)->andReturn([]);
+
+        $controller = new EventController($mockService);
+        $controller->index(Request::create('/event?api_token=cookie', 'GET', ['api_token' => 'cookie']));
+        $controller->eventToday(Request::create('/event/today?api_token=not-a-hex-token', 'GET', ['api_token' => 'not-a-hex-token']));
+
+        $this->assertSame([], $userQueries);
     }
 }
